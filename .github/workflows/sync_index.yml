@@ -1,0 +1,54 @@
+name: Sync egg packs and index
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: sync-egg-packs-main
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out current main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+
+      - name: Validate, merge and publish
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            base=$(git rev-parse HEAD)
+            python3 -B -m unittest discover -s tests -v
+            python3 -B scripts/sync_packs.py
+            git add --all
+            if git diff --cached --quiet; then
+              echo 'The packs and index are up to date.'
+              exit 0
+            fi
+
+            git -c 'user.name=github-actions[bot]' \
+              -c 'user.email=41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m 'chore: sync egg packs and index'
+            if git push origin HEAD:refs/heads/main; then
+              exit 0
+            fi
+
+            git fetch --depth=1 origin refs/heads/main
+            if [[ $(git rev-parse FETCH_HEAD) == "$base" || "$attempt" == 3 ]]; then
+              echo '::error::Could not push the updated packs and index to main.'
+              exit 1
+            fi
+
+            # Recompute against the new tip in this disposable checkout.
+            git reset --hard FETCH_HEAD
+          done
