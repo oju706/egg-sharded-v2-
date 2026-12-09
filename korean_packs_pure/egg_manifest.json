@@ -1,0 +1,197 @@
+{
+  "schema": "egg-sharded-v2",
+  "indexVersion": 2,
+  "packId": "codex_korean_packs_pure",
+  "name": "所长 & 梦神 · 韩网精选图包（纯内容去画师换角版）",
+  "model": "NAI-V4.5/V5通用",
+  "version": "2026.11.12",
+  "updatedAt": "2026-12-09",
+  "count": 4023,
+  "newCount": 7,
+  "previewCount": 4023,
+  "hasPreviews": true,
+  "shardSize": 1500,
+  "assetBaseUrl": "https://assets.quicktagcloud.com/cards/",
+  "pathCounts": [
+    66,
+    33,
+    59,
+    58,
+    228,
+    58,
+    87,
+    4,
+    82,
+    5,
+    43,
+    118,
+    2,
+    14,
+    117,
+    15,
+    1,
+    110,
+    2,
+    199,
+    270,
+    235,
+    251,
+    196,
+    208,
+    526,
+    208,
+    433,
+    57,
+    42,
+    120,
+    42,
+    16,
+    111,
+    2,
+    5
+  ],
+  "l1Counts": [
+    {
+      "name": "所长 · N5韩网图包",
+      "count": 1102
+    },
+    {
+      "name": "梦神 · N5韩网整理",
+      "count": 1359
+    },
+    {
+      "name": "梦神 · V4.5韩网精选",
+      "count": 1562
+    }
+  ],
+  "uiDefaults": {
+    "blurByDefault": true,
+    "perImageToggle": true,
+    "blurRadiusPx": 22
+  },
+  "credits": {
+    "authors": [
+      "一般所长（戒红所）",
+      "梦神"
+    ],
+    "contributors": [
+      "Enter（法典图鉴整理）",
+      "韩网原图作者社区"
+    ],
+    "sourceTitle": "法典图鉴 · V5 / V4.5 韩网精选图包（纯内容清洗版）",
+    "sourceUrl": "https://novelai.quicktagcloud.com/?c=nai5_community_pack",
+    "note": "素材整理自所长（韩网N5作品筛选整理1–10）与梦神（N5/V4.5韩网精选整理），来源站点：法典图鉴（https://novelai.quicktagcloud.com/，站长 Enter）。本包已通过双黑名单清洗去除画师串、画风质量词与原角色外貌，仅保留服装/场景/动作/构图/互动用于通用换角，版权归各原作者与整理者所有。"
+  },
+  "audit": {
+    "strippedCounts": 9689,
+    "strippedAppearance": 11002,
+    "strippedArtists": 34567,
+    "strippedQuality": 54456,
+    "fixedSyntax": 0,
+    "excludedByPath": 0,
+    "skippedUnusable": 1047,
+    "deduped": 0
+  },
+  "paths": [
+    "所长 · N5韩网图包 / 筛选整理1",
+    "所长 · N5韩网图包 / 筛选整理2",
+    "所长 · N5韩网图包 / 筛选整理3",
+    "所长 · N5韩网图包 / 筛选整理4",
+    "所长 · N5韩网图包 / 筛选整理5",
+    "所长 · N5韩网图包 / futa",
+    "所长 · N5韩网图包 / 筛选整理6 / N5",
+    "所长 · N5韩网图包 / 筛选整理6 / NAI 4.5",
+    "所长 · N5韩网图包 / 筛选整理7 / N5",
+    "所长 · N5韩网图包 / 筛选整理7 / NAI 4.5",
+    "所长 · N5韩网图包 / 筛选整理8 / N5 / 常规",
+    "所长 · N5韩网图包 / 筛选整理8 / N5 / NSFW",
+    "所长 · N5韩网图包 / 筛选整理8 / NAI 4.5 / NSFW",
+    "所长 · N5韩网图包 / 筛选整理9 / N5 / 常规",
+    "所长 · N5韩网图包 / 筛选整理9 / N5 / NSFW",
+    "所长 · N5韩网图包 / 筛选整理9 / NAI 4.5 / NSFW",
+    "所长 · N5韩网图包 / 筛选整理10 / N5 / 常规",
+    "所长 · N5韩网图包 / 筛选整理10 / N5 / NSFW",
+    "所长 · N5韩网图包 / 筛选整理10 / NAI 4.5 / NSFW",
+    "梦神 · N5韩网整理 / 韩网整理 / 常规",
+    "梦神 · N5韩网整理 / 韩网整理 / NSFW",
+    "梦神 · N5韩网整理 / 九月韩网整理 / 常规",
+    "梦神 · N5韩网整理 / 九月韩网整理 / NSFW",
+    "梦神 · N5韩网整理 / 十月韩网整理 / 常规",
+    "梦神 · N5韩网整理 / 十月韩网整理 / NSFW",
+    "梦神 · V4.5韩网精选 / 个人精选韩国图包 / 常规",
+    "梦神 · V4.5韩网精选 / 个人精选韩国图包 / NSFW / 限制级",
+    "梦神 · V4.5韩网精选 / 个人精选韩国图包 / NSFW / R18",
+    "梦神 · V4.5韩网精选 / 贼不走空 / 常规",
+    "梦神 · V4.5韩网精选 / 贼不走空 / NSFW / 限制级",
+    "梦神 · V4.5韩网精选 / 贼不走空 / NSFW / R18",
+    "梦神 · V4.5韩网精选 / 韩国大舞台 / 常规",
+    "梦神 · V4.5韩网精选 / 韩国大舞台 / NSFW / 限制级",
+    "梦神 · V4.5韩网精选 / 韩国大舞台 / NSFW / R18",
+    "梦神 · V4.5韩网精选 / 十月韩网整理 / 常规",
+    "梦神 · V4.5韩网精选 / 十月韩网整理 / NSFW"
+  ],
+  "shards": [
+    {
+      "file": "shards/egg_00.json.gz",
+      "index": 0,
+      "count": 1500,
+      "bytes": 260401,
+      "pathIndices": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20
+      ]
+    },
+    {
+      "file": "shards/egg_01.json.gz",
+      "index": 1,
+      "count": 1500,
+      "bytes": 208680,
+      "pathIndices": [
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26
+      ]
+    },
+    {
+      "file": "shards/egg_02.json.gz",
+      "index": 2,
+      "count": 1023,
+      "bytes": 125038,
+      "pathIndices": [
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35
+      ]
+    }
+  ]
+}

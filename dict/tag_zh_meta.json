@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "updatedAt": "2026-12-09",
+  "codexRelease": "r2-d7a4e575774486d5b16dedaa9aaae328367359174b6c4024f3a3f441fd798c10",
+  "usedUniqueTags": 88067,
+  "translatedDictCount": 15075,
+  "translatedAiCount": 69361,
+  "totalTranslated": 84436,
+  "coveragePct": 95.9,
+  "gzipBytes": 1571766,
+  "rawBytes": 3944748,
+  "file": "dict/tag_zh_dict.json.gz",
+  "credits": {
+    "note": "仅用于前端界面中文释义展示，绝不发送到生图提示词。标准词库源自 Auto-NovelAI-Refactor（GPL-3.0）与 Danbooru 标签体系，长尾词条中文整理源自法典图鉴（https://novelai.quicktagcloud.com/，站长 Enter）。",
+    "sources": [
+      {
+        "name": "法典图鉴 · NovelAI Tag Atlas",
+        "url": "https://novelai.quicktagcloud.com/"
+      },
+      {
+        "name": "Auto-NovelAI-Refactor (GPL-3.0)",
+        "url": "https://github.com/zhulinyv/Auto-NovelAI-Refactor"
+      }
+    ]
+  }
+}

@@ -1,12 +1,44 @@
 {
   "packs": [
     {
+      "packId": "codex_composition_style",
+      "name": "凉夏之夜 · 构图风格（镜头与场景氛围串）",
+      "version": "2025.10.19",
+      "count": 64,
+      "updatedAt": "2026-12-09",
+      "manifestPath": "composition_style/egg_manifest.json"
+    },
+    {
+      "packId": "codex_korean_packs_pure",
+      "name": "所长 & 梦神 · 韩网精选图包（纯内容去画师换角版）",
+      "version": "2026.11.12",
+      "count": 4023,
+      "updatedAt": "2026-12-09",
+      "manifestPath": "korean_packs_pure/egg_manifest.json"
+    },
+    {
+      "packId": "codex_mengshen_r18",
+      "name": "梦神 · 涩涩法典（纯动作标签精选）",
+      "version": "2026.12.08-codex",
+      "count": 351,
+      "updatedAt": "2026-12-09",
+      "manifestPath": "mengshen_r18/egg_manifest.json"
+    },
+    {
       "packId": "egg_merged_v4iaw1",
       "name": "一般所长（戒红所） · 一般所长（戒红所） · 合并全集（已合2份）",
       "version": "2026.12.03-merged",
       "count": 19070,
       "updatedAt": "2026-12-03",
       "manifestPath": "suozhang/egg_manifest.json"
+    },
+    {
+      "packId": "codex_suozhang_n5",
+      "name": "一般所长（戒红所） · N5常规+色色法典（2026.11.30）",
+      "version": "2026.11.30",
+      "count": 1847,
+      "updatedAt": "2026-12-09",
+      "manifestPath": "suozhang_n5/egg_manifest.json"
     }
   ]
 }

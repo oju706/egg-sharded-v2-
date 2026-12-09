@@ -1,0 +1,64 @@
+{
+  "schema": "egg-sharded-v2",
+  "indexVersion": 2,
+  "packId": "codex_composition_style",
+  "name": "凉夏之夜 · 构图风格（镜头与场景氛围串）",
+  "model": "通用",
+  "version": "2025.10.19",
+  "updatedAt": "2026-12-09",
+  "count": 64,
+  "newCount": 0,
+  "previewCount": 64,
+  "hasPreviews": true,
+  "shardSize": 1500,
+  "assetBaseUrl": "https://assets.quicktagcloud.com/cards/",
+  "pathCounts": [
+    64
+  ],
+  "l1Counts": [
+    {
+      "name": "凉夏之夜 · 构图风格",
+      "count": 64
+    }
+  ],
+  "uiDefaults": {
+    "blurByDefault": true,
+    "perImageToggle": true,
+    "blurRadiusPx": 22
+  },
+  "credits": {
+    "authors": [
+      "凉夏之夜"
+    ],
+    "contributors": [
+      "Enter（法典图鉴整理）"
+    ],
+    "sourceTitle": "法典图鉴 · 构图风格（场景串）",
+    "sourceUrl": "https://novelai.quicktagcloud.com/?c=composition_style",
+    "note": "原词条与例图版权归原作者凉夏之夜所有，整理来源：法典图鉴（https://novelai.quicktagcloud.com/，站长 Enter）。"
+  },
+  "audit": {
+    "strippedCounts": 0,
+    "strippedAppearance": 0,
+    "strippedArtists": 0,
+    "strippedQuality": 2,
+    "fixedSyntax": 0,
+    "excludedByPath": 0,
+    "skippedUnusable": 0,
+    "deduped": 0
+  },
+  "paths": [
+    "凉夏之夜 · 构图风格 / 构图风格"
+  ],
+  "shards": [
+    {
+      "file": "shards/egg_00.json.gz",
+      "index": 0,
+      "count": 64,
+      "bytes": 11936,
+      "pathIndices": [
+        0
+      ]
+    }
+  ]
+}
