@@ -3,16 +3,20 @@
   "updatedAt": "2026-12-09",
   "codexRelease": "r2-d7a4e575774486d5b16dedaa9aaae328367359174b6c4024f3a3f441fd798c10",
   "usedUniqueTags": 88067,
-  "translatedDictCount": 15075,
-  "translatedAiCount": 69361,
-  "totalTranslated": 84436,
+  "translatedDictCount": 18122,
+  "translatedAiCount": 69224,
+  "totalTranslated": 87346,
   "coveragePct": 95.9,
-  "gzipBytes": 1571766,
-  "rawBytes": 3944748,
+  "gzipBytes": 1617077,
+  "rawBytes": 4050573,
   "file": "dict/tag_zh_dict.json.gz",
   "credits": {
-    "note": "仅用于前端界面中文释义展示，绝不发送到生图提示词。标准词库源自 Auto-NovelAI-Refactor（GPL-3.0）与 Danbooru 标签体系，长尾词条中文整理源自法典图鉴（https://novelai.quicktagcloud.com/，站长 Enter）。",
+    "note": "仅用于前端界面中文释义与摸鱼台中文找标签，绝不发送中文到生图提示词。融合 ffdkj Danbooru 中英文对照表（MIT）、Auto-NovelAI-Refactor（GPL-3.0）与法典图鉴（https://novelai.quicktagcloud.com/，站长 Enter）。",
     "sources": [
+      {
+        "name": "ffdkj · Danbooru Tag 中英文对照表 (MIT)",
+        "url": "https://github.com/ffdkj/ffdkj-Danbooru_Tag-Chinese-English-Translation-Table"
+      },
       {
         "name": "法典图鉴 · NovelAI Tag Atlas",
         "url": "https://novelai.quicktagcloud.com/"
@@ -20,6 +24,45 @@
       {
         "name": "Auto-NovelAI-Refactor (GPL-3.0)",
         "url": "https://github.com/zhulinyv/Auto-NovelAI-Refactor"
+      }
+    ]
+  },
+  "curatedTagBank": {
+    "file": "dict/danbooru_tags_curated.json.gz",
+    "count": 8420,
+    "gzipBytes": 145844,
+    "categories": [
+      {
+        "label": "动作/姿势",
+        "count": 1588
+      },
+      {
+        "label": "表情/眼神",
+        "count": 189
+      },
+      {
+        "label": "服装/穿搭",
+        "count": 2714
+      },
+      {
+        "label": "场景/背景",
+        "count": 548
+      },
+      {
+        "label": "镜头/光影",
+        "count": 254
+      },
+      {
+        "label": "色色/互动",
+        "count": 788
+      },
+      {
+        "label": "道具/饰品",
+        "count": 1865
+      },
+      {
+        "label": "氛围/特效",
+        "count": 474
       }
     ]
   }

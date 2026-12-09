@@ -43,7 +43,7 @@
 | `mengshen_r18/` | **梦神** | 无间的种（配图数据提供）、Enter | [法典图鉴 · 梦神涩涩法典](https://novelai.quicktagcloud.com/?c=mengshen_r18) / [prompt-vault-gallery](https://prompt-vault-gallery.pages.dev) |
 | `korean_packs_pure/` | **所长（戒红所）**、**梦神** | Enter（整理索引）、韩网原图作者社区 | [法典图鉴 · V5/V4.5 社区图包](https://novelai.quicktagcloud.com/?c=nai5_community_pack) |
 | `composition_style/` | **凉夏之夜** | Enter（整理索引） | [法典图鉴 · 构图风格](https://novelai.quicktagcloud.com/?c=composition_style) |
-| `dict/tag_zh_dict.json.gz` | **Auto-NovelAI-Refactor（GPL-3.0）**、**Danbooru**、**Enter（法典图鉴）** | 长尾词条 AI 补全仅供参考 | [法典图鉴](https://novelai.quicktagcloud.com/) |
+| `dict/tag_zh_dict.json.gz` & `dict/danbooru_tags_curated.json.gz` | **ffdkj（MIT）**、**Auto-NovelAI-Refactor（GPL-3.0）**、**Danbooru**、**Enter（法典图鉴）** | 8,420 条分类去重高频常规标签 + 中文释义（仅前端展示，不发送） | [ffdkj 对照表](https://github.com/ffdkj/ffdkj-Danbooru_Tag-Chinese-English-Translation-Table) / [法典图鉴](https://novelai.quicktagcloud.com/) |
 
 - **所有原始提示词、整理结构与例图版权均归各自原作者及贡献者所有**；本仓库与配套脚本仅作面向 SillyTavern 的轻量化分片适配与纯内容清洗，前端浏览界面均完整保留来源站点与原作者署名。
 - 本仓库仅用于学习交流与个人生图辅助，**严禁用于任何商业盈利或倒卖**；如原作者或相关贡献者有任何修改署名、调整收录或下架需求，请随时联系处理。
