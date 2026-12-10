@@ -4,12 +4,19 @@
   "packId": "codex_composition_style",
   "name": "凉夏之夜 · 构图风格（镜头与场景氛围串）",
   "model": "通用",
-  "version": "2025.10.19",
-  "updatedAt": "2026-12-09",
+  "version": "2025.10.19-zh2",
+  "updatedAt": "2026-12-10",
   "count": 64,
   "newCount": 0,
   "previewCount": 64,
   "hasPreviews": true,
+  "zhMapCount": 62,
+  "zhMapPairCount": 555,
+  "hasZhMap": true,
+  "zhMapSchema": 1,
+  "zhMapMode": "sparse-diff",
+  "noteCount": 0,
+  "hasNotes": false,
   "shardSize": 1500,
   "assetBaseUrl": "https://assets.quicktagcloud.com/cards/",
   "pathCounts": [
@@ -55,7 +62,7 @@
       "file": "shards/egg_00.json.gz",
       "index": 0,
       "count": 64,
-      "bytes": 11936,
+      "bytes": 24914,
       "pathIndices": [
         0
       ]

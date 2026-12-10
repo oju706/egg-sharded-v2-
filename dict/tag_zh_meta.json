@@ -1,22 +1,28 @@
 {
   "schema": 1,
-  "updatedAt": "2026-12-09",
+  "updatedAt": "2026-12-10",
   "codexRelease": "r2-d7a4e575774486d5b16dedaa9aaae328367359174b6c4024f3a3f441fd798c10",
-  "usedUniqueTags": 88067,
-  "translatedDictCount": 18122,
-  "translatedAiCount": 69224,
-  "totalTranslated": 87346,
+  "priorityOrder": [
+    "codex_manual_m",
+    "codex_dict_d",
+    "ffdkj_danbooru",
+    "codex_ai_a"
+  ],
+  "usedUniqueTags": 88066,
+  "eggCoveredTags": 84441,
+  "codexManualCount": 26,
+  "codexDictCount": 23978,
+  "atlasWhitelistCount": 192806,
+  "translatedDictCount": 53080,
+  "translatedAiCount": 70355,
+  "totalTranslated": 123435,
   "coveragePct": 95.9,
-  "gzipBytes": 1617077,
-  "rawBytes": 4050573,
+  "gzipBytes": 2283963,
+  "rawBytes": 5514229,
   "file": "dict/tag_zh_dict.json.gz",
   "credits": {
-    "note": "仅用于前端界面中文释义与摸鱼台中文找标签，绝不发送中文到生图提示词。融合 ffdkj Danbooru 中英文对照表（MIT）、Auto-NovelAI-Refactor（GPL-3.0）与法典图鉴（https://novelai.quicktagcloud.com/，站长 Enter）。",
+    "note": "仅用于前端界面中文释义与摸鱼台中文找标签，绝不发送中文到生图提示词。严格按法典手工校对 > 法典标准词库 > ffdkj Danbooru 中英文对照表（MIT）> AI 补全优先级融合，致谢法典图鉴（https://novelai.quicktagcloud.com/，站长 Enter）与 Auto-NovelAI-Refactor（GPL-3.0）。",
     "sources": [
-      {
-        "name": "ffdkj · Danbooru Tag 中英文对照表 (MIT)",
-        "url": "https://github.com/ffdkj/ffdkj-Danbooru_Tag-Chinese-English-Translation-Table"
-      },
       {
         "name": "法典图鉴 · NovelAI Tag Atlas",
         "url": "https://novelai.quicktagcloud.com/"
@@ -24,46 +30,376 @@
       {
         "name": "Auto-NovelAI-Refactor (GPL-3.0)",
         "url": "https://github.com/zhulinyv/Auto-NovelAI-Refactor"
+      },
+      {
+        "name": "ffdkj · Danbooru Tag 中英文对照表 (MIT)",
+        "url": "https://github.com/ffdkj/ffdkj-Danbooru_Tag-Chinese-English-Translation-Table"
       }
     ]
   },
   "curatedTagBank": {
+    "schema": 2,
     "file": "dict/danbooru_tags_curated.json.gz",
-    "count": 8420,
-    "gzipBytes": 145844,
+    "count": 10924,
+    "codexPriorityCount": 7821,
+    "gzipBytes": 199815,
     "categories": [
       {
-        "label": "动作/姿势",
-        "count": 1588
+        "label": "人物特征",
+        "count": 1436,
+        "subCategories": [
+          {
+            "label": "体型身材",
+            "count": 371
+          },
+          {
+            "label": "肤色肤质",
+            "count": 283
+          },
+          {
+            "label": "人外与种族",
+            "count": 665
+          },
+          {
+            "label": "年龄与气质",
+            "count": 117
+          }
+        ]
       },
       {
-        "label": "表情/眼神",
-        "count": 189
+        "label": "发型发色",
+        "count": 261,
+        "subCategories": [
+          {
+            "label": "发色挑染",
+            "count": 51
+          },
+          {
+            "label": "发长发质",
+            "count": 27
+          },
+          {
+            "label": "束发编发",
+            "count": 103
+          },
+          {
+            "label": "刘海与细节",
+            "count": 80
+          }
+        ]
       },
       {
-        "label": "服装/穿搭",
-        "count": 2714
+        "label": "瞳色表情",
+        "count": 324,
+        "subCategories": [
+          {
+            "label": "瞳色瞳孔",
+            "count": 179
+          },
+          {
+            "label": "笑颜与喜悦",
+            "count": 38
+          },
+          {
+            "label": "羞涩与哭泣",
+            "count": 63
+          },
+          {
+            "label": "冷怒与特殊表情",
+            "count": 44
+          }
+        ]
       },
       {
-        "label": "场景/背景",
-        "count": 548
+        "label": "姿势动作",
+        "count": 363,
+        "subCategories": [
+          {
+            "label": "站坐卧跪",
+            "count": 65
+          },
+          {
+            "label": "动态与运动",
+            "count": 127
+          },
+          {
+            "label": "日常行为",
+            "count": 115
+          },
+          {
+            "label": "体态与视线",
+            "count": 56
+          }
+        ]
       },
       {
-        "label": "镜头/光影",
-        "count": 254
+        "label": "手脚细节",
+        "count": 980,
+        "subCategories": [
+          {
+            "label": "手势与手指",
+            "count": 843
+          },
+          {
+            "label": "手臂动作",
+            "count": 14
+          },
+          {
+            "label": "腿部姿态",
+            "count": 40
+          },
+          {
+            "label": "足部与鞋袜互动",
+            "count": 83
+          }
+        ]
       },
       {
-        "label": "色色/互动",
-        "count": 788
+        "label": "上装外套",
+        "count": 628,
+        "subCategories": [
+          {
+            "label": "衬衫与T恤",
+            "count": 268
+          },
+          {
+            "label": "毛衣与卫衣",
+            "count": 31
+          },
+          {
+            "label": "外套与大衣",
+            "count": 201
+          },
+          {
+            "label": "礼服与连衣裙",
+            "count": 128
+          }
+        ]
       },
       {
-        "label": "道具/饰品",
-        "count": 1865
+        "label": "下装裙裤",
+        "count": 170,
+        "subCategories": [
+          {
+            "label": "短裙与百褶裙",
+            "count": 77
+          },
+          {
+            "label": "长裙与半身裙",
+            "count": 6
+          },
+          {
+            "label": "短裤与热裤",
+            "count": 14
+          },
+          {
+            "label": "长裤与牛仔裤",
+            "count": 73
+          }
+        ]
       },
       {
-        "label": "氛围/特效",
-        "count": 474
+        "label": "袜鞋内衣",
+        "count": 887,
+        "subCategories": [
+          {
+            "label": "丝袜与腿饰",
+            "count": 174
+          },
+          {
+            "label": "鞋靴与赤脚",
+            "count": 146
+          },
+          {
+            "label": "内衣与情趣",
+            "count": 385
+          },
+          {
+            "label": "泳装与贴身衣",
+            "count": 182
+          }
+        ]
+      },
+      {
+        "label": "制服主题",
+        "count": 948,
+        "subCategories": [
+          {
+            "label": "校园与水手服",
+            "count": 237
+          },
+          {
+            "label": "女仆与职业装",
+            "count": 297
+          },
+          {
+            "label": "和风与古风",
+            "count": 161
+          },
+          {
+            "label": "奇幻与战斗装",
+            "count": 253
+          }
+        ]
+      },
+      {
+        "label": "配饰道具",
+        "count": 1800,
+        "subCategories": [
+          {
+            "label": "头饰与发饰",
+            "count": 505
+          },
+          {
+            "label": "颈耳手饰",
+            "count": 351
+          },
+          {
+            "label": "武器与装备",
+            "count": 240
+          },
+          {
+            "label": "生活与食物道具",
+            "count": 704
+          }
+        ]
+      },
+      {
+        "label": "场景室内",
+        "count": 298,
+        "subCategories": [
+          {
+            "label": "居室与家居",
+            "count": 149
+          },
+          {
+            "label": "校园与办公",
+            "count": 33
+          },
+          {
+            "label": "商业与餐饮",
+            "count": 78
+          },
+          {
+            "label": "奇幻与特殊室内",
+            "count": 38
+          }
+        ]
+      },
+      {
+        "label": "场景室外",
+        "count": 375,
+        "subCategories": [
+          {
+            "label": "自然与花景",
+            "count": 87
+          },
+          {
+            "label": "海滨与水域",
+            "count": 135
+          },
+          {
+            "label": "都市与街景",
+            "count": 73
+          },
+          {
+            "label": "古建与异界",
+            "count": 80
+          }
+        ]
+      },
+      {
+        "label": "镜头构图",
+        "count": 294,
+        "subCategories": [
+          {
+            "label": "景别与画幅",
+            "count": 34
+          },
+          {
+            "label": "视角与机位",
+            "count": 49
+          },
+          {
+            "label": "构图与景深",
+            "count": 122
+          },
+          {
+            "label": "多格与画框",
+            "count": 89
+          }
+        ]
+      },
+      {
+        "label": "光影氛围",
+        "count": 198,
+        "subCategories": [
+          {
+            "label": "自然光与时段",
+            "count": 81
+          },
+          {
+            "label": "人造光与逆光",
+            "count": 26
+          },
+          {
+            "label": "阴影与色调",
+            "count": 62
+          },
+          {
+            "label": "天气与季节",
+            "count": 29
+          }
+        ]
+      },
+      {
+        "label": "魔法特效",
+        "count": 821,
+        "subCategories": [
+          {
+            "label": "元素与能量",
+            "count": 343
+          },
+          {
+            "label": "花瓣与粒子",
+            "count": 125
+          },
+          {
+            "label": "流体与汗湿",
+            "count": 211
+          },
+          {
+            "label": "速度线与符号",
+            "count": 142
+          }
+        ]
+      },
+      {
+        "label": "互动与色色",
+        "count": 1141,
+        "subCategories": [
+          {
+            "label": "亲密与贴贴",
+            "count": 137
+          },
+          {
+            "label": "挑逗与走光",
+            "count": 199
+          },
+          {
+            "label": "体位与性行为",
+            "count": 499
+          },
+          {
+            "label": "束缚与特殊玩法",
+            "count": 306
+          }
+        ]
       }
     ]
-  }
+  },
+  "ffdkjUpgradedFromAi": 0,
+  "ffdkjNewlyAdded": 0,
+  "ffdkjAtlasMatchedAdded": 0,
+  "ffdkjMinPostCountIncluded": 20
 }

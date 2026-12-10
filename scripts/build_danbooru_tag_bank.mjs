@@ -6,155 +6,567 @@ import { DatabaseSync } from 'node:sqlite';
 const SQLITE_PATH = 'E:\\Antigravity\\downloads\\ffdkj_tag.sqlite';
 const REPO_ROOT = 'E:\\Antigravity\\projects\\egg-sharded-v2-';
 const DICT_DIR = path.join(REPO_ROOT, 'dict');
+const CACHE_DIR = 'C:\\Users\\18825\\.gemini\\antigravity\\brain\\dc67a645-a736-4e6d-8d20-56e261af116d\\scratch\\codex_cache';
 
-const CATEGORIES = [
-  { id: 0, key: 'pose', label: '动作/姿势' },
-  { id: 1, key: 'expr', label: '表情/眼神' },
-  { id: 2, key: 'outfit', label: '服装/穿搭' },
-  { id: 3, key: 'scene', label: '场景/背景' },
-  { id: 4, key: 'camera', label: '镜头/光影' },
-  { id: 5, key: 'nsfw', label: '色色/互动' },
-  { id: 6, key: 'prop', label: '道具/饰品' },
-  { id: 7, key: 'fx', label: '氛围/特效' },
+// 手机端友好体积预算：目标将 dict/tag_zh_dict.json.gz 控制在 2.5MB ~ 4.5MB（默认上限 4.2MB 留安全余量）
+const TARGET_GZIP_MAX_BYTES = Math.round(4.2 * 1024 * 1024);
+// ffdkj 常规标签（category=0）纳入全局词典的最低热度阈值
+const FFDKJ_GENERAL_MIN_POSTS = 20;
+// ffdkj 元数据标签（category=5，如 highres/comic/monochrome）纳入全局词典的最低热度阈值
+const FFDKJ_META_MIN_POSTS = 500;
+// 按热度分批合并并动态探测 gzip 体积的步长
+const FFDKJ_BATCH_SIZE = 4000;
+// 16 大类词库单大类软上限（保持整体精选库高信噪比，gzip 约 250~450KB）
+const CURATED_MIN_POSTS = 250;
+const CURATED_SOFT_CAP_PER_CAT = 1800;
+
+function normTag(t) {
+  return String(t || '')
+    .toLowerCase()
+    .replace(/\\/g, '')
+    .replace(/_/g, ' ')
+    .replace(/\s*\(\s*/g, ' (')
+    .replace(/\s*\)\s*/g, ') ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// 16 实用大类 + 64 二级子分类（向后兼容旧前端 tagBankData.categories + tags[0..3]，扩展 subCategories + tags[4]=subIdx）
+const TAXONOMY = [
+  { id: 0, key: 'char_trait', label: '人物特征', subs: ['体型身材', '肤色肤质', '人外与种族', '年龄与气质'] },
+  { id: 1, key: 'hair', label: '发型发色', subs: ['发色挑染', '发长发质', '束发编发', '刘海与细节'] },
+  { id: 2, key: 'face_expr', label: '瞳色表情', subs: ['瞳色瞳孔', '笑颜与喜悦', '羞涩与哭泣', '冷怒与特殊表情'] },
+  { id: 3, key: 'pose', label: '姿势动作', subs: ['站坐卧跪', '动态与运动', '日常行为', '体态与视线'] },
+  { id: 4, key: 'hands_feet', label: '手脚细节', subs: ['手势与手指', '手臂动作', '腿部姿态', '足部与鞋袜互动'] },
+  { id: 5, key: 'tops', label: '上装外套', subs: ['衬衫与T恤', '毛衣与卫衣', '外套与大衣', '礼服与连衣裙'] },
+  { id: 6, key: 'bottoms', label: '下装裙裤', subs: ['短裙与百褶裙', '长裙与半身裙', '短裤与热裤', '长裤与牛仔裤'] },
+  { id: 7, key: 'hosiery_lingerie', label: '袜鞋内衣', subs: ['丝袜与腿饰', '鞋靴与赤脚', '内衣与情趣', '泳装与贴身衣'] },
+  { id: 8, key: 'costume_theme', label: '制服主题', subs: ['校园与水手服', '女仆与职业装', '和风与古风', '奇幻与战斗装'] },
+  { id: 9, key: 'props_acc', label: '配饰道具', subs: ['头饰与发饰', '颈耳手饰', '武器与装备', '生活与食物道具'] },
+  { id: 10, key: 'scene_indoor', label: '场景室内', subs: ['居室与家居', '校园与办公', '商业与餐饮', '奇幻与特殊室内'] },
+  { id: 11, key: 'scene_outdoor', label: '场景室外', subs: ['自然与花景', '海滨与水域', '都市与街景', '古建与异界'] },
+  { id: 12, key: 'camera', label: '镜头构图', subs: ['景别与画幅', '视角与机位', '构图与景深', '多格与画框'] },
+  { id: 13, key: 'lighting', label: '光影氛围', subs: ['自然光与时段', '人造光与逆光', '阴影与色调', '天气与季节'] },
+  { id: 14, key: 'magic_fx', label: '魔法特效', subs: ['元素与能量', '花瓣与粒子', '流体与汗湿', '速度线与符号'] },
+  { id: 15, key: 'nsfw_interact', label: '互动与色色', subs: ['亲密与贴贴', '挑逗与走光', '体位与性行为', '束缚与特殊玩法'] },
 ];
 
-// Exclude tags that clash with character appearance / art style / gore / counts / meta
+// 仅剔除人数计数、画风/媒介冲突、水印文字、重口猎奇标签（放行发型发色、瞳色、身材、种族等进入对应新大类）
 const EXCLUDE_EN_RE = new RegExp(
   '^(?:' +
   '(?:1|2|3|4|5|6\\+?)(?:girl|boy|other)s?|solo|multiple (?:girls|boys|others)|no humans|' +
-  '(?:blonde|black|white|silver|grey|gray|brown|red|pink|blue|green|purple|orange|yellow|aqua|lavender|crimson|golden|amber|violet|emerald|dark|light|pale|multicolored|two-tone|gradient|streaked|colored|long|short|medium|very long|absurdly long|messy|wavy|curly|straight|spiky|bob|hime|floating|wet)\\s+(?:hair|eyes|eyelashes|eyebrows|skin)|' +
-  '(?:twintails|ponytail|high ponytail|low ponytail|side ponytail|twin braids|single braid|braid|braids|ahoge|bangs|blunt bangs|sidelocks|hair between eyes|hair over one eye|parted bangs|drill hair|twin drills|hair bun|double bun|heterochromia|flat chest|small breasts|medium breasts|large breasts|huge breasts|gigantic breasts|pale skin|dark skin|dark-skinned|tan|tanned|furry|anthro|chibi|comic|4koma|2koma|monochrome|greyscale|sketch|lineart|watercolor|oil painting|pixel art|3d|realistic|photorealistic|parody|copyright|watermark|signature|artist name|speech bubble|english text|japanese text|korean text|chinese text|censored|bar censor|mosaic censoring|guro|gore|blood|amputee|limbless|snuff|scat|fart|vore|ryona|beheading|decapitation|corpse|dead)' +
+  '(?:comic|4koma|2koma|monochrome|greyscale|sketch|lineart|watercolor|oil painting|pixel art|3d|realistic|photorealistic|parody|copyright|watermark|signature|artist name|speech bubble|english text|japanese text|korean text|chinese text|censored|bar censor|mosaic censoring|guro|gore|amputee|limbless|snuff|scat|fart|vore|ryona|beheading|decapitation|corpse|dead)' +
   ')$',
   'i'
 );
 
 const EXCLUDE_GORE_RE = /\b(?:gore|guro|amputee|limbless|decapitat|snuff|scat|feces|poop|vore|corpse|mutilat|disembowel|necrophilia|bestiality|zoophilia|rape|loli|shota)\b/i;
 
+// 返回 [catIdx, subIdx]，未命中返回 null
 function classifyTag(en, zh) {
   const e = en.toLowerCase();
   const z = zh;
-  // 5: NSFW / adult interactions
-  if (/(?:sex|penis|pussy|vagina|anal|fellatio|paizuri|handjob|footjob|boobjob|cum|semen|ejaculat|orgasm|ahegao|nipple|areola|nude|naked|topless|bottomless|undressing|clothes lift|skirt lift|pantyshot|panties aside|spread legs|spread pussy|doggystyle|cowgirl|missionary|mating press|bondage|shibari|bdsm|tentacle|futanari|masturbat|fingering|cunnilingus|deepthroat|bukkake|creampie|impregnat|lactat|breast milk|groping|breast grab|ass grab|spanking|collar|leash|gag|blindfold|vibrator|dildo|condom|erection|testicles|pubic hair|cameltoe|upskirt|wardrobe malfunction|nipple slip|clothes pull|bikini pull|lingerie|erotic|lewd|femdom|submissive|pussy juice|squirting|straddling|grinding|tribadism|69|threesome|gangbang|reverse cowgirl|standing sex|spooning)/i.test(e)
-    || /(?:性交|阴茎|小穴|阴道|肛交|口交|乳交|手交|足交|精液|射精|高潮|阿黑颜|乳头|裸体|全裸|半裸|脱衣|掀裙|走光|掰开|后入|骑乘|传教士|种付|捆绑|紧缚|触手|扶他|自慰|舔穴|颜射|中出|母乳|揉胸|抓胸|打屁股|项圈|口球|按摩棒|避孕套|阴毛|露点|潮吹|爱液|淫乱|色情|情趣)/.test(z)) {
-    return 5;
+
+  // 15: 互动与色色
+  if (/(?:bondage|shibari|bdsm|tentacle|collar|leash|gag|blindfold|vibrator|dildo|handcuffs|chained|tied up|restrained|spanking|femdom|submissive|mind break|hypnosis|aphrodisiac)/i.test(e)
+    || /(?:捆绑|紧缚|触手|项圈|牵引绳|口球|眼罩|按摩棒|假阳具|手铐|锁链|束缚|打屁股|调教|催眠|媚药)/.test(z)) {
+    return [15, 3];
   }
-  // 4: Camera / framing / lighting
-  if (/(?:upper body|full body|cowboy shot|portrait|close-up|closeup|face focus|from above|from below|from behind|from side|profile|dutch angle|dynamic angle|pov|first-person|looking at viewer|looking back|looking down|looking up|looking away|looking to the side|foreshortening|perspective|vanishing point|wide shot|depth of field|bokeh|lens flare|blurry background|blurry foreground|lighting|backlighting|rim lighting|volumetric|cinematic|sunlight|moonlight|spotlight|shadow|chiaroscuro|silhouette|sunset|sunrise|twilight|dawn|dusk|night|lens|vignette|fish-eye|fisheye|panoramic|symmetrical|framing)/i.test(e)
-    || /(?:半身|全身|七分身|特写|肖像|俯视|仰视|背面|侧面|侧脸|斜角|视角|第一人称|看镜头|回眸|透视|远景|景深|散景|镜头|光影|逆光|轮廓光|体积光|电影光|阳光|月光|聚光灯|阴影|剪影|黄昏|日落|日出|构图|对焦)/.test(z)) {
-    return 4;
+  if (/(?:sex|penis|pussy|vagina|anal|fellatio|paizuri|handjob|footjob|boobjob|cum|semen|ejaculat|orgasm|ahegao|doggystyle|cowgirl|missionary|mating press|futanari|masturbat|fingering|cunnilingus|deepthroat|bukkake|creampie|impregnat|lactat|breast milk|pussy juice|squirting|straddling|grinding|tribadism|69|threesome|gangbang|reverse cowgirl|standing sex|spooning|erection|testicles|condom)/i.test(e)
+    || /(?:性交|阴茎|小穴|阴道|肛交|口交|乳交|手交|足交|精液|射精|高潮|阿黑颜|后入|骑乘|传教士|种付|扶他|自慰|舔穴|颜射|中出|母乳|潮吹|爱液|勃起|避孕套|3P|群交)/.test(z)) {
+    return [15, 2];
   }
-  // 1: Expressions & eyes
-  if (/(?:smile|grin|smug|blush|cry|tears|crying|frown|angry|sad|happy|shy|embarrassed|surprised|shocked|scared|nervous|nervous smile|confused|bored|sleepy|tired|yawning|pout|pouting|wink|one eye closed|closed eyes|half-closed eyes|wide-eyed|staring|glaring|sideways glance|heart-shaped pupils|heart pupils|sparkling eyes|glowing eyes|empty eyes|rolling eyes|cross-eyed|upturned eyes|open mouth|closed mouth|parted lips|tongue out|:d|:o|:p|;p|;d|>:|drooling|saliva|sweatdrop|laughing|giggling|smirk|seductive|flustered|aroused|drunk|yandere|tsundere|expressionless|blank stare|naughty face|evil smile|crazy smile|shaded face|endured face|panting|heavy breathing)/i.test(e)
-    || /(?:微笑|笑容|大笑|露齿笑|坏笑|得意|脸红|害羞|羞涩|哭泣|流泪|泪水|皱眉|生气|愤怒|悲伤|开心|惊讶|震惊|害怕|紧张|困惑|无聊|困倦|打哈欠|鼓嘴|嘟嘴|眨眼|闭眼|眯眼|半闭眼|瞪视|斜视|爱心瞳|星星眼|发亮眼|空洞眼|翻白眼|张嘴|闭嘴|微张|吐舌|流口水|汗颜|喘息|冷漠|无表情|病娇|傲娇|挑逗|微醺|痴迷|表情|眼神)/.test(z)) {
-    return 1;
+  if (/(?:nipple|areola|nude|naked|topless|bottomless|undressing|clothes lift|skirt lift|pantyshot|panties aside|spread legs|spread pussy|groping|breast grab|ass grab|pubic hair|cameltoe|upskirt|wardrobe malfunction|nipple slip|clothes pull|bikini pull|erotic|lewd|flashing|exposure|seductive)/i.test(e)
+    || /(?:乳头|乳晕|裸体|全裸|半裸|脱衣|掀裙|走光|掰开|揉胸|抓胸|摸臀|阴毛|露点|拉扯衣物|挑逗|色情|淫乱|暴露)/.test(z)) {
+    return [15, 1];
   }
-  // 2: Clothing / outfits / footwear / hosiery
-  if (/(?:dress|skirt|shirt|blouse|t-shirt|sweater|cardigan|hoodie|jacket|coat|trench coat|blazer|suit|vest|waistcoat|uniform|school uniform|serafuku|sailor|kimono|yukata|hanfu|cheongsam|china dress|qipao|bikini|swimsuit|one-piece swimsuit|maid|apron|nurse|nun|miko|shrine maiden|witch|pirate|knight|armor|bodysuit|leotard|catsuit|plugsuit|latex|corset|bustier|camisole|tank top|crop top|tube top|halterneck|off-shoulder|sleeveless|long sleeves|puffy sleeves|detached sleeves|shorts|pants|jeans|leggings|tights|pantyhose|stockings|thighhighs|kneehighs|socks|garter|shoes|boots|high heels|sandals|loafers|sneakers|barefoot|gloves|mittens|scarf|necktie|bowtie|ribbon|choker|hat|cap|beret|hood|veil|cape|cloak|poncho|shawl|pajamas|nightgown|robe|bathrobe|towel|underwear|panties|bra|sports bra|gym uniform|bloomers|track jacket|turtleneck|overalls|suspenders|belt|sash|frills|lace|pleated|plaid|striped|polka dot|fishnet|see-through|sheer|wet clothes|open clothes|unbuttoned|tucked|cropped|oversized)/i.test(e)
-    || /(?:连衣裙|裙子|短裙|长裙|衬衫|上衣|毛衣|开衫|卫衣|兜帽|夹克|外套|大衣|西装|马甲|制服|校服|水手服|和服|浴衣|汉服|旗袍|比基尼|泳装|泳衣|女仆|围裙|护士|修女|巫女|铠甲|盔甲|紧身衣|连体衣|束腰|吊带|露肩|无袖|长袖|短袖|袖套|短裤|长裤|牛仔裤|打底裤|连裤袜|丝袜|过膝袜|长筒袜|短袜|吊袜带|鞋子|靴子|高跟鞋|凉鞋|赤脚|手套|围巾|领带|领结|丝带|蝴蝶结|帽子|贝雷帽|头纱|披风|斗篷|睡衣|浴袍|浴巾|内衣|内裤|胸罩|运动服|体操服|背带|腰带|蕾丝|荷叶边|百褶|透视|半透明|湿衣|穿搭|服装|服饰)/.test(z)) {
-    return 2;
+  if (/(?:kiss|kissing|french kiss|hug|hugging|embracing|cuddling|holding hands|interlocked fingers|princess carry|piggyback|lap pillow|headpat|kabedon|forehead kiss|cheek kiss|licking|biting|stroking|nuzzling|leaning on)/i.test(e)
+    || /(?:亲吻|接吻|法式热吻|拥抱|抱住|相拥|牵手|十指相扣|公主抱|背着|膝枕|摸头|壁咚|舔|轻咬|贴贴|依偎)/.test(z)) {
+    return [15, 0];
   }
-  // 0: Poses & Actions
-  if (/(?:sitting|standing|lying|kneeling|squatting|crouching|leaning|bending|stretching|jumping|leaping|running|walking|dancing|flying|floating|swimming|diving|sleeping|napping|resting|eating|drinking|cooking|reading|writing|drawing|singing|playing|fighting|aiming|shooting|slashing|casting|praying|bowing|waving|pointing|saluting|clapping|hugging|embracing|holding hands|interlocked fingers|carrying|princess carry|piggyback|lap pillow|headpat|kiss|kissing|licking|biting|stroking|touching|grabbing|pulling|pushing|reaching|arms up|arms behind back|arms behind head|hands on hips|crossed arms|hand on own|hands up|raised|v|peace sign|heart hands|finger gun|thumbs up|shushing|finger to mouth|hand to own mouth|covering face|covering eyes|head tilt|turning around|arched back|crossed legs|leg up|leg lift|knees up|fetal position|all fours|on back|on stomach|on side|wariza|seiza|indian style|straddling|posing|pose|dynamic pose|contrapposto|tiptoes|balancing|climbing|falling|spinning|twirling|selfie|taking picture|holding |carrying |riding |driving )/i.test(e)
-    || /(?:坐着|坐姿|站着|站立|躺着|卧姿|跪着|跪姿|蹲着|蹲姿|倚靠|前倾|弯腰|伸懒腰|跳跃|奔跑|行走|走路|跳舞|飞行|漂浮|游泳|睡觉|休息|吃饭|喝|做饭|阅读|看书|写字|画画|唱歌|弹奏|战斗|瞄准|祈祷|鞠躬|挥手|指着|敬礼|鼓掌|拥抱|抱住|牵手|十指相扣|公主抱|背着|膝枕|摸头|亲吻|接吻|舔|咬|抚摸|抓着|拉着|推|伸手|举手|双手|单手|叉腰|抱臂|比耶|剪刀手|比心|点赞|嘘声|歪头|回头|拱背|翘腿|抬腿|跪坐|盘腿|姿势|动作|自拍|拿着|握着|抱着|骑着)/.test(z)) {
-    return 0;
+
+  // 12: 镜头构图
+  if (/(?:split screen|multiple views|inset|border|frame|letterboxed|pillarboxed|panel|vignette|polaroid|photo frame)/i.test(e)
+    || /(?:分屏|多视角|画中画|边框|画框|相框|拍立得|黑边|分镜)/.test(z)) {
+    return [12, 3];
   }
-  // 3: Scenes / backgrounds / environments
-  if (/(?:indoors|outdoors|bedroom|living room|classroom|school|library|cafe|coffee shop|restaurant|kitchen|bathroom|onsen|hot spring|pool|beach|ocean|sea|shore|river|lake|pond|waterfall|forest|woods|jungle|park|garden|flower field|meadow|mountain|cliff|desert|snowfield|city|street|alley|crosswalk|sidewalk|bridge|rooftop|balcony|window|doorway|hallway|corridor|stairs|elevator|train|subway|bus|car|ship|deck|castle|palace|church|cathedral|shrine|temple|torii|ruins|dungeon|cave|tavern|bar|office|hospital|laboratory|stage|concert|festival|fireworks|market|shop|mall|amusement park|ferris wheel|aquarium|museum|greenhouse|cyberpunk|steampunk|fantasy|sci-fi|space|starry sky|milky way|cloudy sky|blue sky|night sky|underwater|on bed|on floor|on couch|on sofa|on grass|at table|ryokan|tatami|shoji|simple background|gradient background|white background|black background|scenery|landscape|cityscape|architecture|interior|exterior)/i.test(e)
-    || /(?:室内|室外|卧室|客厅|教室|学校|图书馆|咖啡厅|餐厅|厨房|浴室|温泉|泳池|海滩|沙滩|大海|海边|河边|湖边|瀑布|森林|树林|公园|花园|花海|草地|山峰|悬崖|沙漠|雪地|城市|街道|小巷|斑马线|桥梁|天台|屋顶|阳台|窗户|走廊|楼梯|电梯|电车|火车|地铁|汽车|船|甲板|城堡|宫殿|教堂|神社|寺庙|鸟居|废墟|地牢|洞穴|酒馆|酒吧|办公室|医院|实验室|舞台|祭典|烟花|商店|游乐园|水族馆|温室|太空|星空|银河|天空|水下|床上|地板|沙发|旅馆|榻榻米|背景|风景|场景)/.test(z)) {
-    return 3;
+  if (/(?:depth of field|bokeh|blurry background|blurry foreground|foreshortening|perspective|vanishing point|symmetrical|rule of thirds|framing|focus|off-center|fish-eye|fisheye|panoramic|wide-angle)/i.test(e)
+    || /(?:景深|散景|虚化|透视|消失点|对称构图|三分法|构图|对焦|鱼眼|全景|广角)/.test(z)) {
+    return [12, 2];
   }
-  // 7: Atmosphere / effects / weather
-  if (/(?:petals|sakura|cherry blossoms|snow|snowflakes|rain|raindrops|water drops|splash|bubbles|steam|fog|mist|smoke|fire|flames|sparks|embers|lightning|electricity|magic|magic circle|aura|glowing|light particles|sparkles|glitter|feathers|falling leaves|autumn leaves|wind|wind lift|motion blur|motion lines|speed lines|sweat|sweatdrop|wet|dripping|rainbow|aurora|shooting star|floating|heart|hearts|musical note|flower|roses|confetti|lens|dust|sunbeam|god rays|bloom|vapor|frost|ice|crystals)/i.test(e)
-    || /(?:花瓣|樱花|雪花|下雪|下雨|雨滴|水滴|水花|泡泡|蒸汽|雾气|烟雾|火焰|火花|闪电|雷电|魔法|魔法阵|光环|发光|光粒|闪光|羽毛|落叶|微风|速度线|汗水|湿润|湿身|彩虹|极光|流星|爱心|音符|五彩纸屑|光束|冰晶|特效|氛围)/.test(z)) {
-    return 7;
+  if (/(?:from above|from below|from behind|from side|profile|dutch angle|dynamic angle|pov|first-person|high angle|low angle|bird's-eye|worm's-eye|over-the-shoulder|straight-on|three-quarter view)/i.test(e)
+    || /(?:俯视|仰视|背面|侧面|侧脸|斜角|荷兰角|第一人称|视角|高角度|低角度|鸟瞰|过肩视角|正面视角)/.test(z)) {
+    return [12, 1];
   }
-  // 6: Props & accessories
-  if (/(?:sword|katana|blade|dagger|spear|lance|axe|hammer|bow|arrow|gun|rifle|pistol|staff|wand|shield|book|grimoire|scroll|notebook|pen|pencil|brush|phone|smartphone|laptop|camera|headphones|earphones|glasses|sunglasses|eyepatch|monocle|earrings|necklace|pendant|bracelet|ring|watch|hairpin|hairclip|hair ornament|hairband|headband|tiara|crown|halo|wings|tail|horns|cat ears|fox ears|rabbit ears|bunny ears|dog ears|wolf ears|umbrella|parasol|bag|backpack|handbag|suitcase|cup|mug|teacup|glass|wine glass|bottle|can|plate|bowl|fork|spoon|chopsticks|cake|ice cream|candy|lollipop|chocolate|coffee|tea|tea set|food|fruit|flower|bouquet|rose|plush|stuffed|doll|pillow|cushion|blanket|chair|desk|table|bed|mirror|clock|lantern|candle|lamp|guitar|violin|piano|microphone|ball|bicycle|skateboard|card|cards|dice|key|chain|fan|folding fan|cigarette|pipe|mask|blindfold)/i.test(e)
-    || /(?:剑|刀|长枪|斧|锤|弓|箭|枪|手枪|步枪|法杖|魔杖|盾牌|书|魔法书|卷轴|笔|手机|电脑|相机|耳机|眼镜|墨镜|眼罩|耳环|项链|吊坠|手镯|戒指|手表|发卡|发饰|发箍|皇冠|王冠|光环|翅膀|尾巴|角|猫耳|狐耳|兔耳|雨伞|阳伞|包|背包|杯子|茶杯|酒杯|瓶子|蛋糕|冰淇淋|糖果|棒棒糖|巧克力|咖啡|茶|食物|水果|花束|玫瑰|玩偶|抱枕|枕头|椅子|桌子|镜子|灯笼|蜡烛|吉他|小提琴|钢琴|麦克风|自行车|卡牌|钥匙|扇子|折扇|香烟|面具|口罩)/.test(z)) {
-    return 6;
+  if (/(?:upper body|full body|cowboy shot|portrait|close-up|closeup|face focus|wide shot|long shot|medium shot|bust shot|cropped|headshot|extreme close-up)/i.test(e)
+    || /(?:半身|全身|七分身|特写|肖像|远景|中景|近景|胸像|大头照|截断)/.test(z)) {
+    return [12, 0];
   }
-  return -1;
+
+  // 13: 光影氛围
+  if (/(?:spring|summer|autumn|winter|rainy|snowy|cloudy|overcast|stormy|foggy|misty|windy|breeze|sunny|clear sky)/i.test(e)
+    || /(?:春季|夏季|秋季|冬季|雨天|雪天|多云|阴天|暴风雨|起雾|大风|微风|晴朗)/.test(z)) {
+    return [13, 3];
+  }
+  if (/(?:shadow|chiaroscuro|silhouette|high contrast|darkness|dim|gloomy|warm lighting|cool lighting|neon|pastel|cinematic|sepia|monochromatic|vibrant|saturated|atmospheric)/i.test(e)
+    || /(?:阴影|明暗对比|剪影|高对比|暗调|昏暗|暖色调|冷色调|霓虹|柔和色调|电影感|氛围|色调)/.test(z)) {
+    return [13, 2];
+  }
+  if (/(?:backlighting|rim lighting|volumetric|spotlight|lens flare|stage lights|candlelight|firelight|lantern light|neon lights|glowing light|bloom|tyndall|god rays|sunbeam|light rays)/i.test(e)
+    || /(?:逆光|轮廓光|体积光|聚光灯|镜头光晕|舞台灯|烛光|火光|灯光|丁达尔|耶稣光|光束|光晕)/.test(z)) {
+    return [13, 1];
+  }
+  if (/(?:sunlight|moonlight|sunset|sunrise|twilight|dawn|dusk|night|daylight|golden hour|blue hour|morning|afternoon|evening|midnight|lighting|dappled sunlight)/i.test(e)
+    || /(?:阳光|月光|日落|黄昏|日出|黎明|暮色|夜晚|深夜|清晨|午后|傍晚|光影|斑驳阳光)/.test(z)) {
+    return [13, 0];
+  }
+
+  // 14: 魔法特效
+  if (/(?:motion blur|motion lines|speed lines|emphasis lines|heart|hearts|musical note|sweatdrop|anger vein|exclamation|question mark|sparkle symbol)/i.test(e)
+    || /(?:动态模糊|速度线|集中线|爱心符号|音符|汗滴|青筋|感叹号|问号|漫画符号)/.test(z)) {
+    return [14, 3];
+  }
+  if (/(?:water drops|splash|bubbles|steam|vapor|sweat|wet|dripping|rain|raindrops|puddle|ripple|foam|saliva|tears)/i.test(e)
+    || /(?:水滴|水花|泡泡|蒸汽|汗水|湿润|湿身|滴水|雨滴|涟漪|水波|泪滴)/.test(z)) {
+    return [14, 2];
+  }
+  if (/(?:petals|sakura|cherry blossoms|snowflakes|snow|light particles|sparkles|glitter|feathers|falling leaves|autumn leaves|confetti|dust|fireflies|floating petals|rose petals)/i.test(e)
+    || /(?:花瓣|樱花|雪花|光粒|闪光|星尘|羽毛|落叶|枫叶|五彩纸屑|尘埃|萤火虫|飘落)/.test(z)) {
+    return [14, 1];
+  }
+  if (/(?:fire|flames|sparks|embers|lightning|electricity|magic|magic circle|aura|glowing|frost|ice|crystals|smoke|fog|mist|rainbow|aurora|shooting star|energy|rune|spell|flame|explosion)/i.test(e)
+    || /(?:火焰|火花|余烬|闪电|雷电|魔法|魔法阵|光环|发光|冰霜|冰晶|烟雾|雾气|彩虹|极光|流星|能量|符文|法术|爆炸)/.test(z)) {
+    return [14, 0];
+  }
+
+  // 1: 发型发色
+  if (/(?:bangs|sidelocks|ahoge|antenna hair|cowlick|hair between eyes|hair over one eye|hair over eyes|hair intakes|hair flaps|hair behind ear|forehead|parted bangs|blunt bangs|swept bangs)/i.test(e)
+    || /(?:刘海|鬓角|呆毛|眼间发|遮眼发|耳后发|额头|齐刘海|斜刘海|中分|八字刘海)/.test(z)) {
+    return [1, 3];
+  }
+  if (/(?:twintails|ponytail|braid|braids|hair bun|double bun|updo|half updo|topknot|chignon|drill hair|twin drills|ringlets|quad tails|low-tied|one side up|two side up|french braid|crown braid|side ponytail)/i.test(e)
+    || /(?:双马尾|马尾|麻花辫|编发|辫子|丸子头|双丸子|盘发|半扎|发髻|螺旋卷|双钻头|侧马尾|低马尾|高马尾)/.test(z)) {
+    return [1, 2];
+  }
+  if (/(?:long hair|short hair|medium hair|very long hair|absurdly long hair|bob cut|hime cut|pixie cut|wolf cut|wavy hair|curly hair|straight hair|messy hair|spiky hair|fluffy hair|floating hair|wet hair|disheveled|bald)/i.test(e)
+    || /(?:长发|短发|中长发|超长发|波波头|姬发式|公主切|波浪发|卷发|直发|凌乱头发|蓬松头发|飘逸长发|湿发)/.test(z)) {
+    return [1, 1];
+  }
+  if (/(?:hair|inner hair|hair streaks|ombre hair|gradient hair|multicolored hair|two-tone hair|split-color hair)/i.test(e)
+    && (/(?:blonde|black|white|silver|grey|gray|brown|red|pink|blue|green|purple|orange|yellow|aqua|lavender|crimson|golden|amber|violet|emerald|cyan|teal|chestnut|auburn|multicolored|two-tone|gradient|streaked|colored|pastel|rainbow)/i.test(e)
+      || /(?:金发|黑发|白发|银发|灰发|棕发|红发|粉发|蓝发|绿发|紫发|橙发|挑染|渐变发|双色发|内层染发|发色)/.test(z))) {
+    return [1, 0];
+  }
+
+  // 2: 瞳色表情
+  if (/(?:angry|frown|scowl|glaring|staring|yandere|tsundere|expressionless|blank stare|evil smile|crazy smile|smug|smirk|bored|sleepy|tired|yawning|pout|pouting|shaded face|disgust|annoyed|serious|determined|scared|terrified|shocked|surprised|confused)/i.test(e)
+    || /(?:生气|愤怒|皱眉|瞪视|病娇|傲娇|无表情|冷漠|坏笑|得意|无聊|困倦|打哈欠|鼓嘴|嘟嘴|阴沉脸|嫌弃|严肃|惊讶|震惊|害怕|困惑)/.test(z)) {
+    return [2, 3];
+  }
+  if (/(?:blush|shy|embarrassed|flustered|cry|crying|tears|sobbing|nervous|endured face|panting|heavy breathing|aroused|drunk|troubled|sad|depressed|lonely|melancholy)/i.test(e)
+    || /(?:脸红|害羞|羞涩|慌张|哭泣|流泪|泪眼|紧张|忍耐|喘息|微醺|悲伤|忧郁|委屈)/.test(z)) {
+    return [2, 2];
+  }
+  if (/(?:smile|smiling|grin|happy|laughing|giggling|cheerful|wink|one eye closed|open mouth|parted lips|tongue out|:d|:o|:p|;p|;d|gentle smile|warm smile|seductive smile)/i.test(e)
+    || /(?:微笑|笑容|大笑|露齿笑|开心|愉快|眨眼|闭一只眼|张嘴|微张|吐舌|温柔笑|浅笑)/.test(z)) {
+    return [2, 1];
+  }
+  if (/(?:eyes|pupils|iris|heterochromia|tsurime|tareme|sanpaku|closed eyes|half-closed eyes|wide-eyed|eyelashes|eyebrows|sideways glance|upturned eyes|rolling eyes|cross-eyed|empty eyes|glowing eyes|sparkling eyes|heart-shaped pupils|heart pupils|slit pupils)/i.test(e)
+    || /(?:瞳|眼睛|异色瞳|吊眼|垂眼|三白眼|闭眼|半闭眼|眯眼|睁大眼|睫毛|眉毛|斜视|上目线|翻白眼|空洞眼|发光眼|星星眼|爱心瞳|竖瞳)/.test(z)) {
+    return [2, 0];
+  }
+
+  // 0: 人物特征
+  if (/(?:elf ears|pointy ears|cat ears|fox ears|rabbit ears|bunny ears|dog ears|wolf ears|animal ears|horse ears|horns|demon horns|wings|angel wings|demon wings|bat wings|fairy wings|tail|cat tail|fox tail|demon tail|dragon tail|halo|fang|fangs|sharp teeth|mermaid|succubus|angel|demon|vampire|elf|android|cyborg|robot|slime|ghost|furry|kemonomimi|monster girl)/i.test(e)
+    || /(?:精灵耳|尖耳|猫耳|狐耳|兔耳|犬耳|狼耳|兽耳|角|恶魔角|翅膀|天使翼|恶魔翼|尾巴|光环|虎牙|尖牙|人鱼|魅魔|天使|恶魔|吸血鬼|精灵|机械娘|人外|兽娘)/.test(z)) {
+    return [0, 2];
+  }
+  if (/(?:pale skin|white skin|fair skin|dark skin|dark-skinned|tan|tanned|tanlines|olive skin|colored skin|glossy skin|freckles|beauty mark|mole|scar|tattoo|blush stickers|bodypaint)/i.test(e)
+    || /(?:白皙皮肤|小麦色|黝黑皮肤|晒痕|肤色|雀斑|泪痣|美人痣|伤疤|纹身|油亮皮肤)/.test(z)) {
+    return [0, 1];
+  }
+  if (/(?:breasts|flat chest|cleavage|petite|slender|slim|curvy|plump|chubby|voluptuous|muscular|toned|abs|wide hips|thick thighs|long legs|narrow waist|navel|midriff|collarbone|shoulder blades|armpits|back|thigh gap|tall|short)/i.test(e)
+    || /(?:巨乳|贫乳|平胸|中等胸|乳沟|娇小|纤细|苗条|丰满|微胖|肌肉|腹肌|宽胯|丰腴大腿|大长腿|细腰|肚脐|锁骨|肩胛骨|腋下|绝对领域)/.test(z)) {
+    return [0, 0];
+  }
+  if (/(?:gyaru|ojou-sama|onee-san|imouto|kuudere|tomboy|mature female|young|bishounen|bishoujo|idol|princess|queen|goddess|lady|maiden|bride|widow|mother|milf)/i.test(e)
+    || /(?:辣妹|大小姐|御姐|妹妹|三无|假小子|熟女|少女|美少女|偶像|公主|女王|女神|新娘|气质)/.test(z)) {
+    return [0, 3];
+  }
+
+  // 8: 制服主题
+  if (/(?:armor|knight|paladin|witch|mage|wizard|sorceress|pirate|ninja|adventurer|valkyrie|mecha|plugsuit|cyberpunk|steampunk|gothic lolita|lolita|royal|cloak|cape|capelet)/i.test(e)
+    || /(?:铠甲|盔甲|骑士|魔女|魔法师|海盗|忍者|冒险者|女武神|机甲|驾驶服|哥特萝莉|洛丽塔|披风|斗篷|战甲)/.test(z)) {
+    return [8, 3];
+  }
+  if (/(?:kimono|yukata|hanfu|cheongsam|china dress|qipao|miko|shrine maiden|hakama|haori|obi|furisode|samurai|japanese clothes|chinese clothes|traditional clothes)/i.test(e)
+    || /(?:和服|浴衣|汉服|旗袍|巫女服|巫女|袴|羽织|腰带|振袖|武士|传统服饰|古风)/.test(z)) {
+    return [8, 2];
+  }
+  if (/(?:maid|apron|nurse|nun|waitress|bunny girl|cheerleader|police|military|office lady|suit|business suit|doctor|lab coat|flight attendant|idol clothes|wedding dress|bride|priestess)/i.test(e)
+    || /(?:女仆|围裙|护士|修女|服务员|兔女郎|啦啦队|警服|军装|OL|职场装|医生|白大褂|空姐|打歌服|婚纱|职业装)/.test(z)) {
+    return [8, 1];
+  }
+  if (/(?:school uniform|serafuku|sailor|blazer|gym uniform|bloomers|track jacket|student|gakuran|sailor collar|school swimsuit|sukumizu)/i.test(e)
+    || /(?:校服|水手服|西装校服|体操服|运动服|死库水|学生服|学院风)/.test(z)) {
+    return [8, 0];
+  }
+
+  // 7: 袜鞋内衣
+  if (/(?:bikini|swimsuit|one-piece swimsuit|bodysuit|leotard|catsuit|latex|spandex|wetsuit|micro bikini|sling bikini|rash guard)/i.test(e)
+    || /(?:比基尼|泳装|泳衣|连体泳衣|紧身衣|连体衣|乳胶衣|胶衣|死库水)/.test(z)) {
+    return [7, 3];
+  }
+  if (/(?:underwear|panties|bra|lingerie|corset|bustier|garter|babydoll|negligee|pajamas|nightgown|bathrobe|towel|sports bra|thong|g-string|lace trim|see-through|sheer)/i.test(e)
+    || /(?:内衣|内裤|胸罩|情趣内衣|束腰|吊袜带|睡衣|睡裙|浴袍|浴巾|运动内衣|丁字裤|透视|半透明)/.test(z)) {
+    return [7, 2];
+  }
+  if (/(?:shoes|boots|high heels|sandals|loafers|sneakers|barefoot|mary janes|knee boots|thigh boots|ankle boots|slippers|geta|zori|platform|pumps|stiletto)/i.test(e)
+    || /(?:鞋子|靴子|高跟鞋|凉鞋|乐福鞋|运动鞋|赤脚|光脚|玛丽珍|长靴|短靴|拖鞋|木屐|厚底鞋)/.test(z)) {
+    return [7, 1];
+  }
+  if (/(?:pantyhose|stockings|thighhighs|kneehighs|socks|tights|leggings|fishnet|leg warmers|loose socks|ankle socks|thigh strap|leg ribbon|anklet|zettai ryouiki|torn pantyhose)/i.test(e)
+    || /(?:连裤袜|丝袜|过膝袜|长筒袜|短袜|打底裤|渔网袜|堆堆袜|腿环|破损丝袜|黑丝|白丝)/.test(z)) {
+    return [7, 0];
+  }
+
+  // 5: 上装外套
+  if (/(?:dress|sundress|evening gown|wedding dress|cocktail dress|minidress|maxi dress|summer dress|strapless dress|halter dress|backless dress|china dress|pinafore)/i.test(e)
+    || /(?:连衣裙|礼服|晚礼服|吊带裙|露背裙|短连衣裙|长连衣裙|背带裙)/.test(z)) {
+    return [5, 3];
+  }
+  if (/(?:jacket|coat|trench coat|blazer|overcoat|parka|windbreaker|cardigan|vest|waistcoat|bolero|shawl|poncho|fur trim|open jacket|cropped jacket|denim jacket|leather jacket)/i.test(e)
+    || /(?:夹克|外套|大衣|风衣|西装外套|开衫|马甲|披肩|皮夹克|牛仔外套|羽绒服)/.test(z)) {
+    return [5, 2];
+  }
+  if (/(?:sweater|hoodie|turtleneck|pullover|knit|ribbed sweater|virgin killer sweater|sweatshirt|oversized sweater)/i.test(e)
+    || /(?:毛衣|卫衣|帽衫|高领毛衣|针织衫|露背毛衣|宽松毛衣)/.test(z)) {
+    return [5, 1];
+  }
+  if (/(?:shirt|blouse|t-shirt|camisole|tank top|crop top|tube top|halterneck|off-shoulder|sleeveless|long sleeves|short sleeves|puffy sleeves|detached sleeves|collar|open shirt|unbuttoned|tucked|frills|lace|wet clothes|oversized shirt)/i.test(e)
+    || /(?:衬衫|上衣|T恤|吊带|背心|露脐装|抹胸|露肩|无袖|长袖|短袖|泡泡袖|袖套|荷叶边|蕾丝|湿衣|解开纽扣)/.test(z)) {
+    return [5, 0];
+  }
+
+  // 6: 下装裙裤
+  if (/(?:jeans|pants|trousers|slacks|cargo pants|sweatpants|capri|overalls|bell-bottoms|wide-leg pants|high-waist pants)/i.test(e)
+    || /(?:牛仔裤|长裤|西裤|工装裤|运动裤|背带裤|阔腿裤|喇叭裤)/.test(z)) {
+    return [6, 3];
+  }
+  if (/(?:shorts|short shorts|denim shorts|bike shorts|dolphin shorts|hotpants|buruma|bloomers)/i.test(e)
+    || /(?:短裤|牛仔短裤|热裤|安全裤|运动短裤|灯笼裤)/.test(z)) {
+    return [6, 2];
+  }
+  if (/(?:long skirt|maxi skirt|midi skirt|pencil skirt|mermaid skirt|layered skirt|high-waist skirt|suspenders skirt)/i.test(e)
+    || /(?:长裙|半身长裙|包臀裙|鱼尾裙|多层裙|高腰裙)/.test(z)) {
+    return [6, 1];
+  }
+  if (/(?:skirt|miniskirt|microskirt|pleated skirt|plaid skirt|frilled skirt|bubble skirt|denim skirt|suspender skirt)/i.test(e)
+    || /(?:裙子|短裙|超短裙|百褶裙|格纹裙|荷叶边裙|蓬蓬裙|牛仔裙)/.test(z)) {
+    return [6, 0];
+  }
+
+  // 4: 手脚细节
+  if (/(?:barefoot|feet|foot|toes|soles|tiptoes|foot focus|stepping|footjob|shoe dangle|taking off shoes)/i.test(e)
+    || /(?:赤脚|脚部|脚趾|脚底|踮脚|足部|踩踏|脱鞋)/.test(z)) {
+    return [4, 3];
+  }
+  if (/(?:crossed legs|leg up|leg lift|knees up|knees together|spread legs|thighs|leg focus|kneeling|wariza|seiza|indian style|m-shaped legs)/i.test(e)
+    || /(?:翘腿|抬腿|屈膝|并膝|张腿|大腿|跪坐|鸭子坐|正坐|盘腿|M字腿)/.test(z)) {
+    return [4, 2];
+  }
+  if (/(?:arms up|arms behind back|arms behind head|crossed arms|outstretched arms|raised arm|arm behind head|stretching|hug own legs|hugging own)/i.test(e)
+    || /(?:举手|双手背在身后|抱头|抱臂|张开双臂|伸懒腰|环抱)/.test(z)) {
+    return [4, 1];
+  }
+  if (/(?:hand|hands|finger|fingers|peace sign|\bv\b|heart hands|finger gun|thumbs up|shushing|finger to mouth|hand to own mouth|covering face|covering eyes|hands on hips|waving|pointing|clapping|saluting|praying|clenched hands|reaching|holding|grabbing|gloves|fingernails|nail polish)/i.test(e)
+    || /(?:手势|手指|比耶|剪刀手|比心|手指枪|点赞|嘘声|手指放嘴边|捂脸|遮眼|叉腰|挥手|指着|鼓掌|敬礼|祈祷|握拳|伸手|手套|指甲|美甲)/.test(z)) {
+    return [4, 0];
+  }
+
+  // 3: 姿势动作
+  if (/(?:looking at viewer|looking back|looking down|looking up|looking away|looking to the side|head tilt|turning around|arched back|contrapposto|posing|pose|dynamic pose|leaning forward|leaning back|bending over|slouching)/i.test(e)
+    || /(?:看镜头|回眸|回头|低头|抬头|移开视线|侧看|歪头|转身|拱背|姿势|动态姿势|前倾|后仰|弯腰|倚靠)/.test(z)) {
+    return [3, 3];
+  }
+  if (/(?:eating|drinking|cooking|reading|writing|drawing|singing|playing|sleeping|napping|resting|bathing|selfie|taking picture|talking|listening|working|studying|shopping|cleaning|brushing|combing)/i.test(e)
+    || /(?:吃饭|喝|做饭|阅读|看书|写字|画画|唱歌|弹奏|睡觉|打盹|休息|泡澡|自拍|拍照|交谈|听音乐|工作|学习|购物|打扫|梳头)/.test(z)) {
+    return [3, 2];
+  }
+  if (/(?:jumping|leaping|running|walking|dancing|flying|floating|swimming|diving|fighting|aiming|shooting|slashing|casting|climbing|falling|spinning|twirling|balancing|riding|driving|skipping|chasing|dodging)/i.test(e)
+    || /(?:跳跃|奔跑|行走|走路|跳舞|飞行|漂浮|游泳|潜水|战斗|瞄准|射击|挥砍|施法|攀爬|坠落|旋转|平衡|骑乘|驾驶)/.test(z)) {
+    return [3, 1];
+  }
+  if (/(?:sitting|standing|lying|kneeling|squatting|crouching|fetal position|all fours|on back|on stomach|on side|leaning|bowing|curtsy|straddling)/i.test(e)
+    || /(?:坐着|坐姿|站着|站立|躺着|卧姿|跪着|跪姿|蹲着|蹲姿|蜷缩|四肢着地|仰卧|俯卧|侧卧|鞠躬|行礼)/.test(z)) {
+    return [3, 0];
+  }
+
+  // 9: 配饰道具
+  if (/(?:hat|cap|beret|hood|veil|tiara|crown|hairpin|hairclip|hair ornament|hairband|headband|hair ribbon|hair bow|hair flower|headpiece|maid headdress|bonnet|headphones|earphones|glasses|sunglasses|eyepatch|monocle|mask)/i.test(e)
+    || /(?:帽子|贝雷帽|兜帽|头纱|皇冠|王冠|发卡|发夹|发饰|发箍|发带|蝴蝶结|花饰|女仆头饰|耳机|眼镜|墨镜|眼罩|单片眼镜|面具|口罩)/.test(z)) {
+    return [9, 0];
+  }
+  if (/(?:earrings|necklace|pendant|choker|bracelet|bangle|ring|watch|wristband|necktie|bowtie|ribbon|scarf|belt|sash|brooch|chain|jewelry|collar|armband)/i.test(e)
+    || /(?:耳环|耳钉|项链|吊坠|项圈|手镯|手链|戒指|手表|领带|领结|丝带|围巾|腰带|胸针|链条|首饰|臂章)/.test(z)) {
+    return [9, 1];
+  }
+  if (/(?:sword|katana|blade|dagger|spear|lance|axe|hammer|bow|arrow|gun|rifle|pistol|staff|wand|shield|scabbard|grimoire|weapon|scythe|whip|kunai|shuriken|crossbow)/i.test(e)
+    || /(?:剑|武士刀|匕首|长枪|斧|锤|弓|箭|枪|手枪|步枪|法杖|魔杖|盾牌|剑鞘|魔法书|武器|镰刀|鞭子|苦无|手里剑)/.test(z)) {
+    return [9, 2];
+  }
+  if (/(?:book|scroll|notebook|pen|pencil|brush|phone|smartphone|laptop|camera|umbrella|parasol|bag|backpack|handbag|suitcase|cup|mug|teacup|glass|wine glass|bottle|plate|bowl|fork|spoon|chopsticks|cake|ice cream|candy|lollipop|chocolate|coffee|tea|food|fruit|flower|bouquet|rose|plush|stuffed|doll|pillow|cushion|blanket|mirror|clock|lantern|candle|lamp|guitar|violin|piano|microphone|bicycle|skateboard|card|cards|dice|key|fan|folding fan|cigarette|pipe)/i.test(e)
+    || /(?:书|卷轴|笔记本|笔|手机|电脑|相机|雨伞|阳伞|包|背包|手提包|行李箱|杯子|茶杯|酒杯|瓶子|蛋糕|冰淇淋|糖果|棒棒糖|巧克力|咖啡|茶|食物|水果|花束|玫瑰|玩偶|抱枕|枕头|镜子|时钟|灯笼|蜡烛|台灯|吉他|小提琴|钢琴|麦克风|自行车|卡牌|骰子|钥匙|扇子|折扇|香烟)/.test(z)) {
+    return [9, 3];
+  }
+
+  // 10: 场景室内
+  if (/(?:dungeon|castle interior|throne room|palace|cathedral|church|shrine interior|temple interior|laboratory|greenhouse|stage|concert|museum|aquarium|spaceship|cockpit|ballroom|tavern|inn)/i.test(e)
+    || /(?:地牢|城堡内部|王座|宫殿|大教堂|教堂|实验室|温室|舞台|博物馆|水族馆|飞船|驾驶舱|舞厅|酒馆|旅馆)/.test(z)) {
+    return [10, 3];
+  }
+  if (/(?:cafe|coffee shop|restaurant|bar|shop|store|mall|bakery|convenience store|supermarket|salon|arcade|karaoke|cinema|theater)/i.test(e)
+    || /(?:咖啡厅|餐厅|酒吧|商店|商场|面包店|便利店|超市|游戏厅|电影院|剧院)/.test(z)) {
+    return [10, 2];
+  }
+  if (/(?:classroom|school|library|office|hospital|infirmary|gymnasium|locker room|hallway|corridor|stairs|elevator|train interior|bus interior|subway)/i.test(e)
+    || /(?:教室|学校|图书馆|办公室|医院|保健室|体育馆|更衣室|走廊|楼梯|电梯|车厢|电车内)/.test(z)) {
+    return [10, 1];
+  }
+  if (/(?:indoors|bedroom|living room|kitchen|bathroom|onsen|hot spring|tatami|shoji|ryokan|on bed|on floor|on couch|on sofa|at table|window|doorway|chair|desk|table|bed|room|interior|curtains|bookshelf|fireplace|bathtub|shower)/i.test(e)
+    || /(?:室内|卧室|客厅|厨房|浴室|温泉|榻榻米|障子|床上|地板|沙发|窗边|门廊|房间|窗帘|书架|壁炉|浴缸|淋浴)/.test(z)) {
+    return [10, 0];
+  }
+
+  // 11: 场景室外
+  if (/(?:castle|ruins|shrine|temple|torii|pagoda|cyberpunk|steampunk|fantasy|sci-fi|space|starry sky|milky way|planet|moon|floating island|cliff|cave|volcano|ancient|medieval)/i.test(e)
+    || /(?:城堡|废墟|神社|寺庙|鸟居|宝塔|赛博朋克|蒸汽朋克|奇幻|科幻|太空|星空|银河|浮空岛|悬崖|洞穴|遗迹)/.test(z)) {
+    return [11, 3];
+  }
+  if (/(?:city|street|alley|crosswalk|sidewalk|bridge|rooftop|balcony|cityscape|skyline|building|skyscraper|station|railroad|park|amusement park|ferris wheel|festival|fireworks|market|plaza|square|town|village)/i.test(e)
+    || /(?:城市|街道|小巷|斑马线|人行道|桥梁|天台|屋顶|阳台|都市|摩天楼|车站|铁道|公园|游乐园|摩天轮|祭典|烟花|集市|广场|小镇|村庄)/.test(z)) {
+    return [11, 2];
+  }
+  if (/(?:beach|ocean|sea|shore|coast|river|lake|pond|waterfall|pool|swimming pool|underwater|harbor|pier|dock|ship|deck|boat|island)/i.test(e)
+    || /(?:海滩|沙滩|大海|海边|海岸|河边|湖边|池塘|瀑布|泳池|水下|港口|码头|船|甲板|小船|岛屿)/.test(z)) {
+    return [11, 1];
+  }
+  if (/(?:outdoors|forest|woods|jungle|garden|flower field|meadow|grass|on grass|mountain|hill|desert|snowfield|tree|cherry tree|bamboo|sky|blue sky|cloudy sky|night sky|clouds|scenery|landscape|nature|simple background|gradient background|white background|black background)/i.test(e)
+    || /(?:室外|森林|树林|丛林|花园|花海|草地|山峰|山丘|沙漠|雪地|树木|樱花树|竹林|天空|蓝天|夜空|云朵|风景|自然|纯色背景|渐变背景)/.test(z)) {
+    return [11, 0];
+  }
+
+  return null;
 }
+
+// 加载由 import_codex_packs.mjs 产出的法典权威词表（m > d），确保最高中文释义优先级
+function loadCodexPriorityMaps() {
+  const cachePath = path.join(CACHE_DIR, 'codex_dm_priority_v1.json');
+  const mMap = new Map();
+  const dMap = new Map();
+  if (fs.existsSync(cachePath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+      for (const [k, v] of Object.entries(parsed.m || {})) {
+        const nk = normTag(k);
+        if (nk && typeof v === 'string' && v.trim()) mMap.set(nk, v.trim());
+      }
+      for (const [k, v] of Object.entries(parsed.d || {})) {
+        const nk = normTag(k);
+        if (nk && typeof v === 'string' && v.trim()) dMap.set(nk, v.trim());
+      }
+      console.log(`Loaded codex priority maps: m=${mMap.size}, d=${dMap.size}`);
+    } catch (err) {
+      console.warn('[warn] Failed to read codex_dm_priority_v1.json:', err.message);
+    }
+  }
+  return { mMap, dMap };
+}
+
+const { mMap: codexMMap, dMap: codexDMap } = loadCodexPriorityMaps();
 
 const db = new DatabaseSync(SQLITE_PATH, { readOnly: true });
 const tbl = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").get().name;
 console.log('SQLite table:', tbl);
 
-// Pull all category=0 translated rows ordered by post_count DESC
+// Pull all category=0 (general) and high-post category=5 (meta) translated rows ordered by post_count DESC
 const rows = db.prepare(`SELECT name, cn_name, post_count FROM ${tbl} WHERE category = 0 AND cn_name IS NOT NULL AND cn_name != '' ORDER BY post_count DESC`).all();
-console.log('Total cat=0 translated tags in ffdkj:', rows.length);
+const metaRows = db.prepare(`SELECT name, cn_name, post_count FROM ${tbl} WHERE category = 5 AND post_count >= ? AND cn_name IS NOT NULL AND cn_name != '' ORDER BY post_count DESC`).all(FFDKJ_META_MIN_POSTS);
+console.log(`Total translated tags in ffdkj: cat=0 -> ${rows.length}, cat=5(>=${FFDKJ_META_MIN_POSTS}) -> ${metaRows.length}`);
 
-// 1. Build curated categorized general tag bank (deduplicated & clean)
+// 1. Build 16-category + 2-level subcategory curated Danbooru tag bank (sorted by postCount DESC, prioritizing codex m > d > ffdkj)
 const curated = [];
 const seenEn = new Set();
-const catCounts = new Array(CATEGORIES.length).fill(0);
+const catCounts = new Array(TAXONOMY.length).fill(0);
+const subCounts = TAXONOMY.map((c) => new Array(c.subs.length).fill(0));
+let curatedCodexOverrideCount = 0;
 
 for (const r of rows) {
   const en = String(r.name || '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
-  const zh = String(r.cn_name || '').trim();
+  const ffZh = String(r.cn_name || '').trim();
   const pc = Number(r.post_count) || 0;
-  if (!en || !zh || en.length < 2 || pc < 400) continue;
-  const low = en.toLowerCase();
-  if (seenEn.has(low)) continue;
+  if (!en || !ffZh || en.length < 2 || pc < CURATED_MIN_POSTS) continue;
+  const low = normTag(en);
+  if (!low || seenEn.has(low)) continue;
   if (EXCLUDE_EN_RE.test(low) || EXCLUDE_GORE_RE.test(low)) continue;
-  const catIdx = classifyTag(low, zh);
-  if (catIdx < 0) {
-    // Keep only very popular uncategorized general tags (pc >= 3000) under fx/general? Better skip noise, or put >= 4000 in 7
-    continue;
-  }
-  // Keep top richness while staying compact (~10k-14k high-signal tags)
-  if (pc < 600 && catCounts[catIdx] >= 2200) continue;
+
+  // 严格优先采用法典手工 m > 法典标准 d > ffdkj
+  const codexZh = codexMMap.get(low) || codexDMap.get(low) || '';
+  const zh = codexZh || ffZh;
+  const matched = classifyTag(low, zh);
+  if (!matched) continue;
+
+  const [catIdx, subIdx] = matched;
+  if (pc < 600 && catCounts[catIdx] >= CURATED_SOFT_CAP_PER_CAT) continue;
+
   seenEn.add(low);
   catCounts[catIdx]++;
-  curated.push([en, zh, catIdx, pc]);
+  subCounts[catIdx][subIdx]++;
+  if (codexZh) curatedCodexOverrideCount++;
+  // 向后兼容：[en, zh, catIdx, postCount, subIdx]（前 4 列与旧版完全一致，第 5 列为二级子分类索引）
+  curated.push([en, zh, catIdx, pc, subIdx]);
 }
+
+// 确保严格按 postCount DESC 排序（每个大类/子类内部自然保持热度降序）
+curated.sort((a, b) => b[3] - a[3]);
 
 fs.mkdirSync(DICT_DIR, { recursive: true });
 const bankPayload = {
-  schema: 1,
-  categories: CATEGORIES.map((c) => c.label),
+  schema: 2,
+  categories: TAXONOMY.map((c) => c.label),
+  subCategories: TAXONOMY.map((c) => c.subs),
   updatedAt: new Date().toISOString().slice(0, 10),
-  source: 'ffdkj-Danbooru_Tag-Chinese-English-Translation-Table (MIT)',
+  source: '法典图鉴手工词库 + ffdkj-Danbooru_Tag-Chinese-English-Translation-Table (MIT)',
   sourceUrl: 'https://github.com/ffdkj/ffdkj-Danbooru_Tag-Chinese-English-Translation-Table',
-  tags: curated, // [en, zh, catIdx, postCount]
+  tags: curated, // [en, zh, catIdx, postCount, subIdx]
 };
 const bankRaw = Buffer.from(JSON.stringify(bankPayload), 'utf8');
 const bankGz = zlib.gzipSync(bankRaw, { level: 9 });
 fs.writeFileSync(path.join(DICT_DIR, 'danbooru_tags_curated.json.gz'), bankGz);
 
-console.log(`Built danbooru_tags_curated.json.gz: ${curated.length} tags, gzip=${(bankGz.length / 1024).toFixed(1)} KB`);
-CATEGORIES.forEach((c) => console.log(`  [${c.id}] ${c.label}: ${catCounts[c.id]}`));
+console.log(`Built danbooru_tags_curated.json.gz (schema=2, 16 cats): ${curated.length} tags (codexPriority=${curatedCodexOverrideCount}), gzip=${(bankGz.length / 1024).toFixed(1)} KB`);
+TAXONOMY.forEach((c) => {
+  const subSummary = c.subs.map((s, si) => `${s}:${subCounts[c.id][si]}`).join(', ');
+  console.log(`  [${c.id}] ${c.label}: ${catCounts[c.id]} (${subSummary})`);
+});
 
-// 2. Also enrich existing dict/tag_zh_dict.json.gz with ffdkj cat=0 translations for higher coverage & accuracy!
+// 2. Enrich dict/tag_zh_dict.json.gz under strict precedence: codex m > codex d > ffdkj > codex AI a
 const dictGzPath = path.join(DICT_DIR, 'tag_zh_dict.json.gz');
 const metaPath = path.join(DICT_DIR, 'tag_zh_meta.json');
 if (fs.existsSync(dictGzPath)) {
   const dictObj = JSON.parse(zlib.gunzipSync(fs.readFileSync(dictGzPath)).toString('utf8'));
-  const ffMap = new Map();
-  for (const r of rows) {
-    const k = String(r.name || '').toLowerCase().replace(/_/g, ' ').replace(/\s*\(\s*/g, ' (').replace(/\s*\)\s*/g, ') ').replace(/\s+/g, ' ').trim();
-    if (k && r.cn_name) ffMap.set(k, String(r.cn_name).trim());
+  if (!dictObj.d || typeof dictObj.d !== 'object') dictObj.d = {};
+  if (!dictObj.a || typeof dictObj.a !== 'object') dictObj.a = {};
+
+  // 2.0 幂等防御：先重申法典标准 d 与法典手工 m（即便重复运行本脚本，也绝不允许 ffdkj 覆盖法典释义）
+  for (const [k, v] of codexDMap.entries()) {
+    dictObj.d[k] = v;
+    if (Object.prototype.hasOwnProperty.call(dictObj.a, k)) delete dictObj.a[k];
   }
-  // Collect all tags used across repo packs (re-scan quickly)
+  for (const [k, v] of codexMMap.entries()) {
+    dictObj.d[k] = v;
+    if (Object.prototype.hasOwnProperty.call(dictObj.a, k)) delete dictObj.a[k];
+  }
+
+  // Build normalized ffdkj lookup map (cat=0 + high-post cat=5)
+  const ffMap = new Map();
+  const rankedCandidates = [];
+  for (const r of rows) {
+    const k = normTag(r.name);
+    const zh = String(r.cn_name || '').trim();
+    const pc = Number(r.post_count) || 0;
+    if (!k || k.length < 2 || !zh) continue;
+    if (!ffMap.has(k)) {
+      ffMap.set(k, zh);
+      if (pc >= FFDKJ_GENERAL_MIN_POSTS) rankedCandidates.push([k, zh, pc]);
+    }
+  }
+  for (const r of metaRows) {
+    const k = normTag(r.name);
+    const zh = String(r.cn_name || '').trim();
+    const pc = Number(r.post_count) || 0;
+    if (!k || k.length < 2 || !zh) continue;
+    if (!ffMap.has(k)) {
+      ffMap.set(k, zh);
+      rankedCandidates.push([k, zh, pc]);
+    }
+  }
+  rankedCandidates.sort((a, b) => b[2] - a[2]);
+
+  // 2a. Upgrade existing AI translations in dictObj.a -> dictObj.d ONLY when not in codex m/d (already guaranteed since m/d are in dictObj.d)
   let upgradedFromAi = 0;
-  let newlyAdded = 0;
-  // Upgrade AI translations where ffdkj has a curated Danbooru general tag entry
-  for (const k of Object.keys(dictObj.a || {})) {
-    if (ffMap.has(k)) {
+  for (const k of Object.keys(dictObj.a)) {
+    if (!Object.prototype.hasOwnProperty.call(dictObj.d, k) && ffMap.has(k)) {
       dictObj.d[k] = ffMap.get(k);
       delete dictObj.a[k];
       upgradedFromAi++;
     }
   }
-  // Also add top 12000 general Danbooru tags into d so Moyutai manual/freeform editing translates almost everything!
+
+  // 2b. Guarantee curated bank tags + atlas outfit/appearance whitelist tags are in dictObj.d (never overwriting existing dictObj.d!)
+  let newlyAdded = 0;
+  let atlasMatchedAdded = 0;
+  const addToDictDIfMissing = (k, zh) => {
+    if (!k || !zh) return false;
+    // 严格保护：dictObj.d 中已有的法典手工 m 与法典标准 d 永不被覆盖
+    if (Object.prototype.hasOwnProperty.call(dictObj.d, k)) return false;
+    dictObj.d[k] = zh;
+    if (Object.prototype.hasOwnProperty.call(dictObj.a, k)) delete dictObj.a[k];
+    newlyAdded++;
+    return true;
+  };
+
   for (const item of curated) {
-    const k = item[0].toLowerCase().replace(/\s*\(\s*/g, ' (').replace(/\s*\)\s*/g, ') ').replace(/\s+/g, ' ').trim();
-    if (!Object.prototype.hasOwnProperty.call(dictObj.d, k)) {
-      dictObj.d[k] = item[1];
-      if (dictObj.a && Object.prototype.hasOwnProperty.call(dictObj.a, k)) delete dictObj.a[k];
-      newlyAdded++;
+    addToDictDIfMissing(normTag(item[0]), item[1]);
+  }
+
+  const atlasWhitelistFile = path.join(CACHE_DIR, 'atlas_tag_whitelist_v1.json');
+  if (fs.existsSync(atlasWhitelistFile)) {
+    const atlasList = JSON.parse(fs.readFileSync(atlasWhitelistFile, 'utf8'));
+    for (const nk of atlasList) {
+      if (ffMap.has(nk) && addToDictDIfMissing(nk, ffMap.get(nk))) {
+        atlasMatchedAdded++;
+      }
     }
   }
+
+  // 2c. Popularity-ordered batch expansion from ffdkj until hitting TARGET_GZIP_MAX_BYTES (4.2MB)
+  const measureGzip = (level = 6) => zlib.gzipSync(Buffer.from(JSON.stringify(dictObj), 'utf8'), { level }).length;
+  let estGzBytes = measureGzip(6);
+  let ffdkjMinPostIncluded = FFDKJ_GENERAL_MIN_POSTS;
+  let batchAdded = [];
+
+  for (let i = 0; i < rankedCandidates.length; i++) {
+    const [k, zh, pc] = rankedCandidates[i];
+    if (Object.prototype.hasOwnProperty.call(dictObj.d, k)) continue;
+    dictObj.d[k] = zh;
+    if (Object.prototype.hasOwnProperty.call(dictObj.a, k)) delete dictObj.a[k];
+    batchAdded.push(k);
+    ffdkjMinPostIncluded = pc;
+
+    if (batchAdded.length >= FFDKJ_BATCH_SIZE || i === rankedCandidates.length - 1) {
+      estGzBytes = measureGzip(6);
+      if (estGzBytes > TARGET_GZIP_MAX_BYTES) {
+        // 回滚超预算批次，再尝试半批填充，保证最终 gzip 稳落在 2.5MB~4.5MB 手机友好区间
+        for (const rk of batchAdded) delete dictObj.d[rk];
+        const half = Math.floor(batchAdded.length / 2);
+        for (let j = 0; j < half; j++) {
+          const rk = batchAdded[j];
+          dictObj.d[rk] = ffMap.get(rk);
+        }
+        if (measureGzip(6) > TARGET_GZIP_MAX_BYTES) {
+          for (let j = 0; j < half; j++) delete dictObj.d[batchAdded[j]];
+        } else {
+          newlyAdded += half;
+        }
+        batchAdded = [];
+        break;
+      }
+      newlyAdded += batchAdded.length;
+      batchAdded = [];
+    }
+  }
+
   const newRaw = Buffer.from(JSON.stringify(dictObj), 'utf8');
   const newGz = zlib.gzipSync(newRaw, { level: 9 });
   fs.writeFileSync(dictGzPath, newGz);
@@ -162,26 +574,37 @@ if (fs.existsSync(dictGzPath)) {
   if (fs.existsSync(metaPath)) {
     const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
     meta.updatedAt = new Date().toISOString().slice(0, 10);
+    meta.priorityOrder = ['codex_manual_m', 'codex_dict_d', 'ffdkj_danbooru', 'codex_ai_a'];
     meta.translatedDictCount = Object.keys(dictObj.d).length;
     meta.translatedAiCount = Object.keys(dictObj.a).length;
     meta.totalTranslated = meta.translatedDictCount + meta.translatedAiCount;
     meta.gzipBytes = newGz.length;
     meta.rawBytes = newRaw.length;
+    meta.ffdkjUpgradedFromAi = upgradedFromAi;
+    meta.ffdkjNewlyAdded = newlyAdded;
+    meta.ffdkjAtlasMatchedAdded = atlasMatchedAdded;
+    meta.ffdkjMinPostCountIncluded = ffdkjMinPostIncluded;
     meta.curatedTagBank = {
+      schema: 2,
       file: 'dict/danbooru_tags_curated.json.gz',
       count: curated.length,
+      codexPriorityCount: curatedCodexOverrideCount,
       gzipBytes: bankGz.length,
-      categories: CATEGORIES.map((c) => ({ label: c.label, count: catCounts[c.id] })),
+      categories: TAXONOMY.map((c) => ({
+        label: c.label,
+        count: catCounts[c.id],
+        subCategories: c.subs.map((s, si) => ({ label: s, count: subCounts[c.id][si] })),
+      })),
     };
     meta.credits = {
-      note: '仅用于前端界面中文释义与摸鱼台中文找标签，绝不发送中文到生图提示词。融合 ffdkj Danbooru 中英文对照表（MIT）、Auto-NovelAI-Refactor（GPL-3.0）与法典图鉴（https://novelai.quicktagcloud.com/，站长 Enter）。',
+      note: '仅用于前端界面中文释义与摸鱼台中文找标签，绝不发送中文到生图提示词。严格按法典手工校对 > 法典标准词库 > ffdkj Danbooru 中英文对照表（MIT）> AI 补全优先级融合，致谢法典图鉴（https://novelai.quicktagcloud.com/，站长 Enter）与 Auto-NovelAI-Refactor（GPL-3.0）。',
       sources: [
-        { name: 'ffdkj · Danbooru Tag 中英文对照表 (MIT)', url: 'https://github.com/ffdkj/ffdkj-Danbooru_Tag-Chinese-English-Translation-Table' },
         { name: '法典图鉴 · NovelAI Tag Atlas', url: 'https://novelai.quicktagcloud.com/' },
         { name: 'Auto-NovelAI-Refactor (GPL-3.0)', url: 'https://github.com/zhulinyv/Auto-NovelAI-Refactor' },
+        { name: 'ffdkj · Danbooru Tag 中英文对照表 (MIT)', url: 'https://github.com/ffdkj/ffdkj-Danbooru_Tag-Chinese-English-Translation-Table' },
       ],
     };
     fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2) + '\n', 'utf8');
   }
-  console.log(`Enriched tag_zh_dict.json.gz: upgraded ${upgradedFromAi} AI->dict, added ${newlyAdded} general tags, total dict=${Object.keys(dictObj.d).length} + ai=${Object.keys(dictObj.a).length}, gzip=${(newGz.length / 1024).toFixed(1)} KB`);
+  console.log(`Enriched tag_zh_dict.json.gz: upgraded ${upgradedFromAi} AI->dict, added ${newlyAdded} general/meta tags (atlasMatched=${atlasMatchedAdded}, minPost=${ffdkjMinPostIncluded}), total dict=${Object.keys(dictObj.d).length} + ai=${Object.keys(dictObj.a).length}, gzip=${(newGz.length / 1024 / 1024).toFixed(2)} MB`);
 }

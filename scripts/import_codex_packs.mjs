@@ -5,6 +5,14 @@ import zlib from 'node:zlib';
 const REPO_ROOT = 'E:\\Antigravity\\projects\\egg-sharded-v2-';
 const ATLAS_ZIP = 'E:\\同人图鉴\\同人图鉴_v5.35.0_系列作限定简称数据化终版_云端更新包.zip';
 const CACHE_DIR = 'C:\\Users\\18825\\.gemini\\antigravity\\brain\\dc67a645-a736-4e6d-8d20-56e261af116d\\scratch\\codex_cache';
+// 词条级 row[11] zhMap + row[12] note 版本后缀（用于触发前端 egg-storage.js 云端增量更新检测）
+const ZH_MAP_VERSION_SUFFIX = '-zh2';
+// 同人图鉴外貌标签纳入 AI 白名单的最低角色出现频次（服装库标签全量纳入）
+const ATLAS_CHAR_TAG_MIN_FREQ = 2;
+// row[11] 单条释义最大字符数上限，防止异常长说明撑爆分片
+const MAX_ZH_MAP_VALUE_LEN = 120;
+// row[12] 原作者效果备注最大字符数上限
+const MAX_ENTRY_NOTE_LEN = 600;
 
 fs.mkdirSync(CACHE_DIR, { recursive: true });
 
@@ -121,6 +129,66 @@ function loadCharacterBlacklist() {
   }
   fs.writeFileSync(cacheFile, JSON.stringify([...charSet]), 'utf8');
   return charSet;
+}
+
+// 扫描本地同人图鉴 ZIP 里的服装库（全量）+ 角色外貌正文高频英文标签（>=2次），生成词典白名单
+function loadAtlasTagWhitelist(charSet) {
+  const cacheFile = path.join(CACHE_DIR, 'atlas_tag_whitelist_v1.json');
+  if (fs.existsSync(cacheFile)) {
+    return new Set(JSON.parse(fs.readFileSync(cacheFile, 'utf8')));
+  }
+  const whitelist = new Set();
+  if (!fs.existsSync(ATLAS_ZIP)) {
+    console.warn(`[warn] ATLAS_ZIP not found, skip atlas whitelist: ${ATLAS_ZIP}`);
+    return whitelist;
+  }
+
+  const charFreq = new Map();
+  const entries = readZipEntries(ATLAS_ZIP, (n) => (
+    /^shards\/(?:chars|outfits)_\d+\.json\.gz$/i.test(n)
+    || /^(?:outfits|chars)\.json(?:\.gz)?$/i.test(n)
+  ));
+
+  const decodeBuf = (name, buf) => {
+    const raw = name.toLowerCase().endsWith('.gz') ? zlib.gunzipSync(buf) : buf;
+    return JSON.parse(raw.toString('utf8'));
+  };
+
+  for (const [name, buf] of entries) {
+    let json;
+    try {
+      json = decodeBuf(name, buf);
+    } catch {
+      continue;
+    }
+    const isOutfitFile = /outfits/i.test(name);
+    const outfitList = Array.isArray(json.outfits) ? json.outfits : (isOutfitFile && Array.isArray(json.records) ? json.records : []);
+    for (const o of outfitList) {
+      if (!Array.isArray(o) || typeof o[3] !== 'string' || !o[3].trim()) continue;
+      for (const nk of extractNormalizedAtomsFromStr(o[3])) {
+        if (!charSet.has(nk)) whitelist.add(nk);
+      }
+    }
+    if (!isOutfitFile && Array.isArray(json.records)) {
+      for (const r of json.records) {
+        if (!Array.isArray(r) || typeof r[3] !== 'string' || !r[3].trim()) continue;
+        const seenInRow = new Set();
+        for (const nk of extractNormalizedAtomsFromStr(r[3])) {
+          if (charSet.has(nk) || seenInRow.has(nk)) continue;
+          seenInRow.add(nk);
+          charFreq.set(nk, (charFreq.get(nk) || 0) + 1);
+        }
+      }
+    }
+  }
+
+  for (const [nk, cnt] of charFreq.entries()) {
+    if (cnt >= ATLAS_CHAR_TAG_MIN_FREQ) whitelist.add(nk);
+  }
+
+  fs.writeFileSync(cacheFile, JSON.stringify([...whitelist]), 'utf8');
+  console.log(`Built atlas tag whitelist from ZIP: ${whitelist.size} tags (cached -> ${path.basename(cacheFile)})`);
+  return whitelist;
 }
 
 async function loadOfficialManifest() {
@@ -294,6 +362,33 @@ function parseNaiNodes(input) {
   return parseList('root');
 }
 
+// 从任意 NAI 提示词中提取归一化英文原子标签（同时剥离 target#/source#/mutual# 前缀）
+function extractNormalizedAtomsFromStr(str) {
+  const out = [];
+  if (!str) return out;
+  const nodes = parseNaiNodes(str);
+  const walk = (list) => {
+    for (const n of list) {
+      if (n.type === 'atom') {
+        const clean = n.text.replace(/^[\s|]+|[\s|]+$/g, '').replace(/\.+$/, '').trim();
+        const norm = normTag(clean);
+        if (norm && norm.length >= 2 && /[a-z]/.test(norm)) {
+          out.push(norm);
+          const hashIdx = norm.indexOf('#');
+          if (hashIdx > 0 && hashIdx < 8) {
+            const stripped = norm.slice(hashIdx + 1).trim();
+            if (stripped && stripped.length >= 2 && /[a-z]/.test(stripped)) out.push(stripped);
+          }
+        }
+      } else if (n.children) {
+        walk(n.children);
+      }
+    }
+  };
+  walk(nodes);
+  return out;
+}
+
 function fixUnbalancedParens(str) {
   let s = str;
   let open = 0, close = 0;
@@ -395,7 +490,189 @@ function detectModeIdx(rawText, cpLen) {
   return 0;
 }
 
-function buildShardedPack(dirName, cfg, rawEntries, artistSet, charSet) {
+// ---- 2.5. 法典站词典加载、noteTemplates 解析 & 词条级稀疏差异 zhMap / note 提取 ----
+// 解析法典 entry.note（支持纯字符串或 [tplIdx, arg1, arg2, ...] 模板引用）
+function resolveEntryNote(rawNote, noteTemplates) {
+  if (rawNote === null || rawNote === undefined || rawNote === '') return '';
+  let resolved = '';
+  if (typeof rawNote === 'string') {
+    resolved = rawNote;
+  } else if (Array.isArray(rawNote) && rawNote.length > 0 && Array.isArray(noteTemplates)) {
+    const tplIdx = Number(rawNote[0]);
+    const tpl = Number.isInteger(tplIdx) ? noteTemplates[tplIdx] : null;
+    if (Array.isArray(tpl)) {
+      let out = '';
+      for (let i = 0; i < tpl.length; i++) {
+        out += String(tpl[i] ?? '');
+        if (i + 1 < rawNote.length) out += String(rawNote[i + 1] ?? '');
+      }
+      resolved = out;
+    } else if (typeof tpl === 'string') {
+      let out = tpl;
+      for (let i = 1; i < rawNote.length; i++) {
+        out = out.replace(`{${i - 1}}`, String(rawNote[i] ?? ''));
+      }
+      resolved = out;
+    }
+  }
+  const clean = String(resolved || '').replace(/\r\n/g, '\n').trim();
+  if (!clean) return '';
+  return clean.length > MAX_ENTRY_NOTE_LEN ? `${clean.slice(0, MAX_ENTRY_NOTE_LEN - 1)}…` : clean;
+}
+
+async function loadCodexTagZhContext(man) {
+  // 优先加载 tag_zh/core.json 及其声明的 shards，再自动吸纳 manifest 里其余全部 tag_zh/*.json（跳过 search-v1）
+  const coreData = man.files['tag_zh/core.json'] ? await fetchCasJson(man, 'tag_zh/core.json') : null;
+  const declaredShards = Array.isArray(coreData?.shards)
+    ? coreData.shards.map((s) => `tag_zh/${String(s).replace(/^tag_zh\//, '').replace(/\.json$/i, '')}.json`)
+    : [];
+  const allManifestBooks = Object.keys(man.files || {})
+    .filter((f) => f.startsWith('tag_zh/') && f.endsWith('.json') && !f.includes('search-v1/'))
+    .sort();
+  const zhBooks = [...new Set([
+    ...(coreData ? ['tag_zh/core.json'] : []),
+    ...declaredShards.filter((b) => man.files[b]),
+    ...allManifestBooks,
+  ])];
+
+  // 严格分层存储：保证 法典手工 m > 法典标准 d（含 core.json + 全部 shards）
+  const globalDMap = new Map();
+  const globalMMap = new Map();
+  const packZhMaps = new Map();   // codexId -> { m: Map, d: Map, a: Map }
+  const bookPayloads = [];        // 供 buildPrunedTagZhDict 复用，避免重复读取
+
+  for (const book of zhBooks) {
+    if (!man.files[book]) continue;
+    const data = (book === 'tag_zh/core.json' && coreData) ? coreData : await fetchCasJson(man, book);
+    bookPayloads.push({ book, data });
+
+    const codexId = book.replace(/^tag_zh\//, '').replace(/\.json$/i, '');
+    const mMap = new Map();
+    const dMap = new Map();
+    const aMap = new Map();
+
+    for (const [k, v] of Object.entries(data.a || {})) {
+      const nk = normTag(k);
+      if (nk && typeof v === 'string' && v.trim()) aMap.set(nk, v.trim());
+    }
+    for (const [k, v] of Object.entries(data.d || {})) {
+      const nk = normTag(k);
+      if (nk && typeof v === 'string' && v.trim()) {
+        const val = v.trim();
+        dMap.set(nk, val);
+        if (!globalDMap.has(nk)) globalDMap.set(nk, val);
+      }
+    }
+    for (const [k, v] of Object.entries(data.m || {})) {
+      const nk = normTag(k);
+      if (nk && typeof v === 'string' && v.trim()) {
+        const val = v.trim();
+        mMap.set(nk, val);
+        globalMMap.set(nk, val);
+      }
+    }
+    packZhMaps.set(codexId, { m: mMap, d: dMap, a: aMap });
+  }
+
+  // 合成权威法典词表（m 严格覆盖 d），并缓存到 CACHE_DIR 供 build_danbooru_tag_bank.mjs 复用
+  const globalStdMap = new Map(globalDMap);
+  for (const [nk, val] of globalMMap.entries()) {
+    globalStdMap.set(nk, val);
+  }
+  const codexDmCachePath = path.join(CACHE_DIR, 'codex_dm_priority_v1.json');
+  fs.writeFileSync(codexDmCachePath, JSON.stringify({
+    m: Object.fromEntries(globalMMap),
+    d: Object.fromEntries(globalDMap),
+  }), 'utf8');
+
+  console.log(`Loaded codex tag_zh context: ${bookPayloads.length} books, m=${globalMMap.size}, d=${globalDMap.size}, merged(m>d)=${globalStdMap.size}`);
+  return { globalStdMap, globalDMap, globalMMap, packZhMaps, bookPayloads };
+}
+
+function sanitizeZhValue(rawVal, nk) {
+  if (typeof rawVal !== 'string') return '';
+  const v = rawVal.replace(/\s+/g, ' ').trim();
+  if (!v || v.length > MAX_ZH_MAP_VALUE_LEN) return '';
+  if (!/[\u4e00-\u9fff]/.test(v)) return '';
+  if (normTag(v) === nk) return '';
+  return v;
+}
+
+// 为单条彩蛋构建稀疏差异 zhMap（仅存通用标准词典没有或存在专属语境差异的映射，防止分片膨胀）
+function buildEntryZhMap(e, cleanMain, charSlots, zhCtx, fallbackCodexId) {
+  const zhMap = {};
+  const atoms = [];
+  const atomSet = new Set();
+  for (const str of [cleanMain, ...(Array.isArray(charSlots) ? charSlots : [])]) {
+    for (const nk of extractNormalizedAtomsFromStr(str)) {
+      if (!atomSet.has(nk)) {
+        atomSet.add(nk);
+        atoms.push(nk);
+      }
+    }
+  }
+  if (!atoms.length) return null;
+
+  const globalStdMap = zhCtx?.globalStdMap || new Map();
+
+  // 1) 优先提取法典原词条自带的专属映射字段（兼容对象或按 token 顺序数组）
+  const rawExplicit = e?.zhMap || e?.zhTags || e?.tagZh || e?.translations || null;
+  if (rawExplicit && typeof rawExplicit === 'object') {
+    if (Array.isArray(rawExplicit)) {
+      for (let i = 0; i < Math.min(atoms.length, rawExplicit.length); i++) {
+        const nk = atoms[i];
+        const val = sanitizeZhValue(rawExplicit[i], nk);
+        if (!val) continue;
+        const stdZh = globalStdMap.get(nk);
+        if (!stdZh || stdZh !== val) zhMap[nk] = val;
+      }
+    } else {
+      for (const [k, v] of Object.entries(rawExplicit)) {
+        const nk = normTag(k);
+        if (!nk || !atomSet.has(nk)) continue;
+        const val = sanitizeZhValue(v, nk);
+        if (!val) continue;
+        const stdZh = globalStdMap.get(nk);
+        if (!stdZh || stdZh !== val) zhMap[nk] = val;
+      }
+    }
+  }
+
+  // 2) 从所属分包的 tag_zh/<codexId>.json 提取：
+  //    a) 与通用标准词典存在语境差异的手工/分包释义；
+  //    b) 通用标准词典 d 缺失的分包专属长句/长尾释义（packZh.a）
+  if (zhCtx?.packZhMaps) {
+    const candidateCodexIds = [...new Set([
+      e?._zhCodexId,
+      e?._codexId,
+      e?.assetCodexId,
+      fallbackCodexId,
+    ].filter(Boolean))];
+    const books = candidateCodexIds
+      .map((cid) => zhCtx.packZhMaps.get(cid))
+      .filter(Boolean);
+
+    for (const nk of atoms) {
+      if (Object.prototype.hasOwnProperty.call(zhMap, nk)) continue;
+      const stdZh = globalStdMap.get(nk);
+      let candZh = '';
+      for (const bk of books) {
+        candZh = bk.m.get(nk) || bk.d.get(nk) || bk.a.get(nk) || '';
+        if (candZh) break;
+      }
+      const val = sanitizeZhValue(candZh, nk);
+      if (!val) continue;
+      // 稀疏差异写入：通用标准词典已有完全一致译文时绝不重复写入分片
+      if (!stdZh || stdZh !== val) {
+        zhMap[nk] = val;
+      }
+    }
+  }
+
+  return Object.keys(zhMap).length > 0 ? zhMap : null;
+}
+
+function buildShardedPack(dirName, cfg, rawEntries, artistSet, charSet, zhCtx = null) {
   const shardSize = 1500;
   const paths = [];
   const pathMap = new Map();
@@ -484,7 +761,18 @@ function buildShardedPack(dirName, cfg, rawEntries, artistSet, charSet) {
 
     // Never include noisy raw upstream negative prompts for pure packs (chatu8 has user's own UC)
     const cleanNeg = '';
-    rows.push([id, title, pIdx, slotIdx, modeIdx, flags, cleanMain, charSlots, cleanNeg, aspect, thumb]);
+    // row[11]: 词条级稀疏差异中文释义映射（仅前端展示，绝不进入生图提示词）
+    const zhMap = zhCtx ? buildEntryZhMap(e, cleanMain, charSlots, zhCtx, cfg.codexId) : null;
+    // row[12]: 原作者效果备注（已展开 noteTemplates；仅前端详情/摸鱼台展示，绝不进入生图提示词）
+    const resolvedNote = resolveEntryNote(e.note, e._noteTemplates || cfg.noteTemplates);
+
+    if (resolvedNote) {
+      rows.push([id, title, pIdx, slotIdx, modeIdx, flags, cleanMain, charSlots, cleanNeg, aspect, thumb, zhMap || null, resolvedNote]);
+    } else if (zhMap) {
+      rows.push([id, title, pIdx, slotIdx, modeIdx, flags, cleanMain, charSlots, cleanNeg, aspect, thumb, zhMap]);
+    } else {
+      rows.push([id, title, pIdx, slotIdx, modeIdx, flags, cleanMain, charSlots, cleanNeg, aspect, thumb]);
+    }
   }
 
   // Write directory + shards strictly compliant with sync_packs.py
@@ -497,12 +785,22 @@ function buildShardedPack(dirName, cfg, rawEntries, artistSet, charSet) {
   const l1Map = new Map();
   let newCount = 0;
   let previewCount = 0;
+  let zhMapCount = 0;
+  let zhMapPairCount = 0;
+  let noteCount = 0;
   for (const r of rows) {
     pathCounts[r[2]]++;
     const l1 = paths[r[2]].split(' / ')[0];
     l1Map.set(l1, (l1Map.get(l1) || 0) + 1);
     if (r[5] & 1) newCount++;
     if (r[10]) previewCount++;
+    if (r[11] && typeof r[11] === 'object') {
+      zhMapCount++;
+      zhMapPairCount += Object.keys(r[11]).length;
+    }
+    if (typeof r[12] === 'string' && r[12].trim()) {
+      noteCount++;
+    }
   }
 
   const shardMetas = [];
@@ -523,18 +821,30 @@ function buildShardedPack(dirName, cfg, rawEntries, artistSet, charSet) {
   }
 
   const today = new Date().toISOString().slice(0, 10);
+  const baseVer = String(cfg.version || today).trim();
+  const nextVersion = ((zhMapCount > 0 || noteCount > 0) && !/-zh\d+$/i.test(baseVer))
+    ? `${baseVer}${ZH_MAP_VERSION_SUFFIX}`
+    : baseVer;
+
   const manifest = {
     schema: 'egg-sharded-v2',
     indexVersion: 2,
     packId: cfg.packId,
     name: cfg.name,
     model: cfg.model,
-    version: cfg.version,
+    version: nextVersion,
     updatedAt: today,
     count: rows.length,
     newCount,
     previewCount,
     hasPreviews: previewCount > 0,
+    zhMapCount,
+    zhMapPairCount,
+    hasZhMap: zhMapCount > 0,
+    zhMapSchema: 1,
+    zhMapMode: 'sparse-diff',
+    noteCount,
+    hasNotes: noteCount > 0,
     shardSize,
     assetBaseUrl: cfg.assetBaseUrl,
     pathCounts,
@@ -550,33 +860,17 @@ function buildShardedPack(dirName, cfg, rawEntries, artistSet, charSet) {
     shards: shardMetas,
   };
   fs.writeFileSync(path.join(outDir, 'egg_manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-  console.log(`Built pack [${dirName}]: ${rows.length} entries, ${paths.length} paths, ${shardMetas.length} shard(s), previews=${previewCount}`);
+  console.log(`Built pack [${dirName}]: ${rows.length} entries, ${paths.length} paths, ${shardMetas.length} shard(s), previews=${previewCount}, zhMap=${zhMapCount} (${zhMapPairCount} pairs), notes=${noteCount}, ver=${nextVersion}`);
   return { manifest, rows };
 }
 
-// ---- 3. Extract all normalized English atomic tags from all packs in repo to build pruned tag_zh_dict.json.gz ----
+// ---- 3. Extract all normalized English atomic tags from all packs in repo to build expanded tag_zh_dict.json.gz ----
 function collectAllNormalizedTagsFromRepo() {
   const usedTags = new Set();
   const extractFromStr = (str) => {
-    if (!str) return;
-    const nodes = parseNaiNodes(str);
-    const walk = (list) => {
-      for (const n of list) {
-        if (n.type === 'atom') {
-          const clean = n.text.replace(/^[\s|]+|[\s|]+$/g, '').replace(/\.+$/, '').trim();
-          const norm = normTag(clean);
-          if (norm && norm.length >= 2 && /[a-z]/.test(norm)) {
-            usedTags.add(norm);
-            // Also index without target#/source#/mutual# prefix so NAI interaction tags translate too!
-            const hashIdx = norm.indexOf('#');
-            if (hashIdx > 0 && hashIdx < 8) usedTags.add(norm.slice(hashIdx + 1).trim());
-          }
-        } else if (n.children) {
-          walk(n.children);
-        }
-      }
-    };
-    walk(nodes);
+    for (const nk of extractNormalizedAtomsFromStr(str)) {
+      usedTags.add(nk);
+    }
   };
 
   for (const dirent of fs.readdirSync(REPO_ROOT, { withFileTypes: true })) {
@@ -596,45 +890,24 @@ function collectAllNormalizedTagsFromRepo() {
   return usedTags;
 }
 
-async function buildPrunedTagZhDict(man, usedTags, releaseId) {
-  const zhBooks = [
-    'tag_zh/core.json',
-    'tag_zh/suozhang.json',
-    'tag_zh/suozhang_r18.json',
-    'tag_zh/suozhang_nai5.json',
-    'tag_zh/suozhang_nai5_r18.json',
-    'tag_zh/mengshen_r18.json',
-    'tag_zh/nai5_community_pack.json',
-    'tag_zh/nai45_community_pack.json',
-    'tag_zh/composition_style.json',
-  ];
-  const mergedD = {}; // manual + standard dictionary
-  const mergedA = {}; // AI fallback
+async function buildPrunedTagZhDict(man, usedTags, releaseId, atlasWhitelist = new Set(), zhCtx = null) {
+  const ctx = zhCtx || await loadCodexTagZhContext(man);
+  // 严格保证优先级：法典手工 m > 法典标准 d（全量保留，不受 usedTags 裁剪）> AI 补全 a（彩蛋 + 同人图鉴白名单）
+  const mergedD = Object.fromEntries(ctx.globalStdMap);
+  const mergedA = {};
 
-  for (const book of zhBooks) {
-    if (!man.files[book]) continue;
-    const data = await fetchCasJson(man, book);
+  const aiKeepSet = new Set(usedTags);
+  for (const nk of atlasWhitelist) aiKeepSet.add(nk);
+
+  for (const { data } of ctx.bookPayloads) {
     for (const [k, v] of Object.entries(data.a || {})) {
       const nk = normTag(k);
-      if (usedTags.has(nk) && typeof v === 'string' && v.trim() && !mergedA[nk]) {
+      if (nk && aiKeepSet.has(nk) && typeof v === 'string' && v.trim()
+        && !Object.prototype.hasOwnProperty.call(mergedD, nk) && !mergedA[nk]) {
         mergedA[nk] = v.trim();
       }
     }
-    for (const [k, v] of Object.entries(data.d || {})) {
-      const nk = normTag(k);
-      if (usedTags.has(nk) && typeof v === 'string' && v.trim()) {
-        mergedD[nk] = v.trim();
-      }
-    }
-    for (const [k, v] of Object.entries(data.m || {})) {
-      const nk = normTag(k);
-      if (usedTags.has(nk) && typeof v === 'string' && v.trim()) {
-        mergedD[nk] = v.trim();
-      }
-    }
   }
-  // Remove duplicates from A that already exist in D
-  for (const k of Object.keys(mergedD)) delete mergedA[k];
 
   const dictObj = {
     schema: 1,
@@ -647,44 +920,63 @@ async function buildPrunedTagZhDict(man, usedTags, releaseId) {
   const gz = zlib.gzipSync(rawJson, { level: 9 });
   fs.writeFileSync(path.join(dictDir, 'tag_zh_dict.json.gz'), gz);
 
+  // 严格按彩蛋包实际使用的 usedTags 计算真实覆盖率
+  let eggCovered = 0;
+  for (const nk of usedTags) {
+    if (Object.prototype.hasOwnProperty.call(mergedD, nk) || Object.prototype.hasOwnProperty.call(mergedA, nk)) {
+      eggCovered++;
+    }
+  }
+
+  const metaPath = path.join(dictDir, 'tag_zh_meta.json');
+  const prevMeta = fs.existsSync(metaPath) ? JSON.parse(fs.readFileSync(metaPath, 'utf8')) : {};
+
   const dCount = Object.keys(mergedD).length;
   const aCount = Object.keys(mergedA).length;
   const meta = {
     schema: 1,
     updatedAt: new Date().toISOString().slice(0, 10),
     codexRelease: releaseId,
+    priorityOrder: ['codex_manual_m', 'codex_dict_d', 'ffdkj_danbooru', 'codex_ai_a'],
     usedUniqueTags: usedTags.size,
+    eggCoveredTags: eggCovered,
+    codexManualCount: ctx.globalMMap.size,
+    codexDictCount: ctx.globalDMap.size,
+    atlasWhitelistCount: atlasWhitelist.size,
     translatedDictCount: dCount,
     translatedAiCount: aCount,
     totalTranslated: dCount + aCount,
-    coveragePct: Number((((dCount + aCount) / Math.max(1, usedTags.size)) * 100).toFixed(1)),
+    coveragePct: Number(((eggCovered / Math.max(1, usedTags.size)) * 100).toFixed(1)),
     gzipBytes: gz.length,
     rawBytes: rawJson.length,
     file: 'dict/tag_zh_dict.json.gz',
     credits: {
-      note: '仅用于前端界面中文释义展示，绝不发送到生图提示词。标准词库源自 Auto-NovelAI-Refactor（GPL-3.0）与 Danbooru 标签体系，长尾词条中文整理源自法典图鉴（https://novelai.quicktagcloud.com/，站长 Enter）。',
+      note: '仅用于前端界面中文释义与摸鱼台中文找标签，绝不发送中文到生图提示词。优先采用法典图鉴手工校对与标准词库（https://novelai.quicktagcloud.com/，站长 Enter），融合 Auto-NovelAI-Refactor（GPL-3.0）与 Danbooru 标签体系。',
       sources: [
         { name: '法典图鉴 · NovelAI Tag Atlas', url: 'https://novelai.quicktagcloud.com/' },
         { name: 'Auto-NovelAI-Refactor (GPL-3.0)', url: 'https://github.com/zhulinyv/Auto-NovelAI-Refactor' },
       ],
     },
+    ...(prevMeta.curatedTagBank ? { curatedTagBank: prevMeta.curatedTagBank } : {}),
   };
-  fs.writeFileSync(path.join(dictDir, 'tag_zh_meta.json'), JSON.stringify(meta, null, 2) + '\n', 'utf8');
-  console.log(`Built pruned Chinese tag dict: ${dCount} dict + ${aCount} ai = ${dCount + aCount}/${usedTags.size} (${meta.coveragePct}%), gzip=${(gz.length / 1024).toFixed(1)} KB`);
+  fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2) + '\n', 'utf8');
+  console.log(`Built expanded Chinese tag dict: ${dCount} dict(m=${ctx.globalMMap.size} > d=${ctx.globalDMap.size}) + ${aCount} ai = ${dCount + aCount} total | egg coverage=${eggCovered}/${usedTags.size} (${meta.coveragePct}%) | atlasWhitelist=${atlasWhitelist.size} | gzip=${(gz.length / 1024).toFixed(1)} KB`);
 }
 
 (async () => {
   const charSet = loadCharacterBlacklist();
+  const atlasWhitelist = loadAtlasTagWhitelist(charSet);
   const { cur, man } = await loadOfficialManifest();
   const artistSet = await loadArtistBlacklist(man);
-  console.log(`Loaded blacklists: chars=${charSet.size}, artists=${artistSet.size}, release=${cur.release}`);
+  const zhCtx = await loadCodexTagZhContext(man);
+  console.log(`Loaded blacklists: chars=${charSet.size}, artists=${artistSet.size}, atlasWhitelist=${atlasWhitelist.size}, release=${cur.release}`);
 
   // 1. 所长 N5 常规 + 色色合集
   const szN5 = await fetchCasJson(man, 'suozhang_nai5.json');
   const szN5R18 = await fetchCasJson(man, 'suozhang_nai5_r18.json');
   const szN5Entries = [
-    ...(szN5.entries || []).map((e) => ({ ...e, _codexId: 'suozhang_nai5', _model: 'NAI-V5', path: ['戒红所 · N5常规', ...(e.path || [])] })),
-    ...(szN5R18.entries || []).map((e) => ({ ...e, _codexId: 'suozhang_nai5_r18', _model: 'NAI-V5', path: ['戒红所 · N5色色', ...(e.path || [])] })),
+    ...(szN5.entries || []).map((e) => ({ ...e, _codexId: 'suozhang_nai5', _model: 'NAI-V5', _noteTemplates: szN5.noteTemplates, path: ['戒红所 · N5常规', ...(e.path || [])] })),
+    ...(szN5R18.entries || []).map((e) => ({ ...e, _codexId: 'suozhang_nai5_r18', _model: 'NAI-V5', _noteTemplates: szN5R18.noteTemplates, path: ['戒红所 · N5色色', ...(e.path || [])] })),
   ];
   buildShardedPack('suozhang_n5', {
     packId: 'codex_suozhang_n5',
@@ -705,7 +997,7 @@ async function buildPrunedTagZhDict(man, usedTags, releaseId) {
       sourceUrl: 'https://novelai.quicktagcloud.com/?c=suozhang_nai5',
       note: '原法典内容与例图版权归原作者一般所长（戒红所）所有，整理来源：法典图鉴（https://novelai.quicktagcloud.com/，站长 Enter）。本分片包仅做通用化清洗与分发。',
     },
-  }, szN5Entries, artistSet, charSet);
+  }, szN5Entries, artistSet, charSet, zhCtx);
 
   // 2. 梦神 · 涩涩法典
   const msR18 = await fetchCasJson(man, 'mengshen_r18.json');
@@ -713,6 +1005,7 @@ async function buildPrunedTagZhDict(man, usedTags, releaseId) {
     ...e,
     _codexId: 'mengshen_r18',
     _model: 'NAI-V4.5',
+    _noteTemplates: msR18.noteTemplates,
     path: ['梦神 · 涩涩法典', ...(e.path || [])],
   }));
   buildShardedPack('mengshen_r18', {
@@ -733,7 +1026,7 @@ async function buildPrunedTagZhDict(man, usedTags, releaseId) {
       sourceUrl: 'https://novelai.quicktagcloud.com/?c=mengshen_r18',
       note: '原法典版权归原作者梦神（数据维护）及无间的种（配图提供）所有，整理来源：法典图鉴（https://novelai.quicktagcloud.com/，站长 Enter）与 prompt-vault-gallery。',
     },
-  }, msEntries, artistSet, charSet);
+  }, msEntries, artistSet, charSet, zhCtx);
 
   // 3. 韩网精选图包 · 纯内容清洗版（严格剔除共创、画风、杂图、R18G、韩文漫画）
   const n5Pack = await fetchCasJson(man, 'nai5_community_pack.json');
@@ -741,13 +1034,13 @@ async function buildPrunedTagZhDict(man, usedTags, releaseId) {
   const krEntries = [
     ...(n5Pack.entries || [])
       .filter((e) => e.path?.[0] === '所长 · N5韩网图包' && !e.path.includes('R18G'))
-      .map((e) => ({ ...e, _codexId: 'nai5_community_pack', _model: 'NAI-V5' })),
+      .map((e) => ({ ...e, _codexId: 'nai5_community_pack', _zhCodexId: 'nai5_community_pack', _model: 'NAI-V5', _noteTemplates: n5Pack.noteTemplates })),
     ...(n5Pack.entries || [])
       .filter((e) => e.path?.[0] === '梦神 · N5社区图包' && e.path?.[1] !== '𝑨𝒂𝒂𝒍𝒊𝒄𝒆.𝒆𝒙𝒆')
-      .map((e) => ({ ...e, _codexId: 'nai5_community_pack', _model: 'NAI-V5', path: ['梦神 · N5韩网整理', ...(e.path || []).slice(1)] })),
+      .map((e) => ({ ...e, _codexId: 'nai5_community_pack', _zhCodexId: 'nai5_community_pack', _model: 'NAI-V5', _noteTemplates: n5Pack.noteTemplates, path: ['梦神 · N5韩网整理', ...(e.path || []).slice(1)] })),
     ...(n45Pack.entries || [])
       .filter((e) => e.path?.[0] === '梦神 · 社区图包' && !e.path.includes('R18G'))
-      .map((e) => ({ ...e, _codexId: e.assetCodexId || 'mengshen_pack', _model: 'NAI-V4.5', path: ['梦神 · V4.5韩网精选', ...(e.path || []).slice(1)] })),
+      .map((e) => ({ ...e, _codexId: e.assetCodexId || 'mengshen_pack', _zhCodexId: 'nai45_community_pack', _model: 'NAI-V4.5', _noteTemplates: n45Pack.noteTemplates, path: ['梦神 · V4.5韩网精选', ...(e.path || []).slice(1)] })),
   ];
   buildShardedPack('korean_packs_pure', {
     packId: 'codex_korean_packs_pure',
@@ -768,7 +1061,7 @@ async function buildPrunedTagZhDict(man, usedTags, releaseId) {
       sourceUrl: 'https://novelai.quicktagcloud.com/?c=nai5_community_pack',
       note: '素材整理自所长（韩网N5作品筛选整理1–10）与梦神（N5/V4.5韩网精选整理），来源站点：法典图鉴（https://novelai.quicktagcloud.com/，站长 Enter）。本包已通过双黑名单清洗去除画师串、画风质量词与原角色外貌，仅保留服装/场景/动作/构图/互动用于通用换角，版权归各原作者与整理者所有。',
     },
-  }, krEntries, artistSet, charSet);
+  }, krEntries, artistSet, charSet, zhCtx);
 
   // 4. 凉夏之夜 · 构图风格
   const comp = await fetchCasJson(man, 'composition_style.json');
@@ -776,6 +1069,7 @@ async function buildPrunedTagZhDict(man, usedTags, releaseId) {
     ...e,
     _codexId: 'composition_style',
     _model: 'NAI-V4.5',
+    _noteTemplates: comp.noteTemplates,
     path: ['凉夏之夜 · 构图风格', ...(e.path || [])],
   }));
   buildShardedPack('composition_style', {
@@ -797,9 +1091,9 @@ async function buildPrunedTagZhDict(man, usedTags, releaseId) {
       sourceUrl: 'https://novelai.quicktagcloud.com/?c=composition_style',
       note: '原词条与例图版权归原作者凉夏之夜所有，整理来源：法典图鉴（https://novelai.quicktagcloud.com/，站长 Enter）。',
     },
-  }, compEntries, artistSet, charSet);
+  }, compEntries, artistSet, charSet, zhCtx);
 
-  // 5. Build shared pruned Chinese tag dictionary covering ALL packs in egg-sharded-v2-
+  // 5. Build expanded Chinese tag dictionary covering ALL codex m>d + ALL packs + Atlas whitelist
   const usedTags = collectAllNormalizedTagsFromRepo();
-  await buildPrunedTagZhDict(man, usedTags, cur.release);
+  await buildPrunedTagZhDict(man, usedTags, cur.release, atlasWhitelist, zhCtx);
 })();
