@@ -1,0 +1,55 @@
+name: Weekly Sync Danbooru Dictionary
+
+on:
+  schedule:
+    # 每周一北京时间 04:00 自动同步最新 ffdkj Danbooru 词库（保留法典优先词表）
+    - cron: '0 20 * * 0'
+  workflow_dispatch:
+
+concurrency:
+  group: weekly-dict-sync-main
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  sync-dict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout egg-sharded-v2-
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download latest ffdkj Danbooru SQLite (MIT)
+        run: |
+          mkdir -p /tmp/ffdkj
+          curl -fsSL "https://raw.githubusercontent.com/ffdkj/ffdkj-Danbooru_Tag-Chinese-English-Translation-Table/main/tag.sqlite" -o /tmp/ffdkj/tag.sqlite
+          ls -lh /tmp/ffdkj/tag.sqlite
+
+      - name: Rebuild curated 16x64 tag bank and tag_zh_dict (preserving codex priority)
+        env:
+          FFDKJ_SQLITE_PATH: /tmp/ffdkj/tag.sqlite
+        run: |
+          node scripts/build_danbooru_tag_bank.mjs
+
+      - name: Commit & push if dictionary changed
+        run: |
+          git diff --stat dict/
+          if git diff --quiet dict/danbooru_tags_curated.json.gz dict/tag_zh_dict.json.gz; then
+            echo "Dictionary binary payloads unchanged; skipping commit."
+            git checkout -- dict/tag_zh_meta.json
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dict/danbooru_tags_curated.json.gz dict/tag_zh_dict.json.gz dict/tag_zh_meta.json
+          git commit -m "chore(dict): weekly sync ffdkj Danbooru dictionary ($(date -u +%Y-%m-%d))"
+          git push origin HEAD:refs/heads/main

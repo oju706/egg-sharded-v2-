@@ -3,10 +3,10 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 
-const SQLITE_PATH = 'E:\\Antigravity\\downloads\\ffdkj_tag.sqlite';
-const REPO_ROOT = 'E:\\Antigravity\\projects\\egg-sharded-v2-';
+const REPO_ROOT = process.env.REPO_ROOT || path.resolve(import.meta.dirname, '..');
+const SQLITE_PATH = process.env.FFDKJ_SQLITE_PATH || 'E:\\Antigravity\\downloads\\ffdkj_tag.sqlite';
 const DICT_DIR = path.join(REPO_ROOT, 'dict');
-const CACHE_DIR = 'C:\\Users\\18825\\.gemini\\antigravity\\brain\\dc67a645-a736-4e6d-8d20-56e261af116d\\scratch\\codex_cache';
+const CACHE_DIR = process.env.CODEX_CACHE_DIR || path.join(REPO_ROOT, 'scripts', 'data');
 
 // 手机端友好体积预算：目标将 dict/tag_zh_dict.json.gz 控制在 2.5MB ~ 4.5MB（默认上限 4.2MB 留安全余量）
 const TARGET_GZIP_MAX_BYTES = Math.round(4.2 * 1024 * 1024);
@@ -62,26 +62,32 @@ const EXCLUDE_EN_RE = new RegExp(
 
 const EXCLUDE_GORE_RE = /\b(?:gore|guro|amputee|limbless|decapitat|snuff|scat|feces|poop|vore|corpse|mutilat|disembowel|necrophilia|bestiality|zoophilia|rape|loli|shota)\b/i;
 
-// 返回 [catIdx, subIdx]，未命中返回 null
+// 返回 [catIdx, subIdx]，未命中返回 null（所有英文短词均严格加 \b 整词边界，杜绝 queen(chess)/standing/backpack/selfie 等子串误分类！）
 function classifyTag(en, zh) {
   const e = en.toLowerCase();
   const z = zh;
 
+  // 0. 前置防误伤拦截：棋牌/桌游/动物/食物等明显道具，优先归入「配饰道具 -> 生活与食物道具」绝不误落人物气质
+  if (/\b(?:chess|chess piece|chessboard|mahjong|shogi|board game|playing card|tarot|poker|domino|dartboard|puzzle|rubik's cube)\b|\((?:chess|shogi|mahjong)\)/i.test(e)
+    || /(?:国际象棋|象棋|棋子|棋盘|麻将|将棋|桌游|扑克牌|塔罗牌)/.test(z)) {
+    return [9, 3];
+  }
+
   // 15: 互动与色色
-  if (/(?:bondage|shibari|bdsm|tentacle|collar|leash|gag|blindfold|vibrator|dildo|handcuffs|chained|tied up|restrained|spanking|femdom|submissive|mind break|hypnosis|aphrodisiac)/i.test(e)
+  if (/\b(?:bondage|shibari|bdsm|tentacle|tentacles|collar|leash|gag|blindfold|vibrator|dildo|handcuffs|chained|tied up|restrained|spanking|femdom|submissive|mind break|hypnosis|aphrodisiac)\b/i.test(e)
     || /(?:捆绑|紧缚|触手|项圈|牵引绳|口球|眼罩|按摩棒|假阳具|手铐|锁链|束缚|打屁股|调教|催眠|媚药)/.test(z)) {
     return [15, 3];
   }
-  if (/(?:sex|penis|pussy|vagina|anal|fellatio|paizuri|handjob|footjob|boobjob|cum|semen|ejaculat|orgasm|ahegao|doggystyle|cowgirl|missionary|mating press|futanari|masturbat|fingering|cunnilingus|deepthroat|bukkake|creampie|impregnat|lactat|breast milk|pussy juice|squirting|straddling|grinding|tribadism|69|threesome|gangbang|reverse cowgirl|standing sex|spooning|erection|testicles|condom)/i.test(e)
-    || /(?:性交|阴茎|小穴|阴道|肛交|口交|乳交|手交|足交|精液|射精|高潮|阿黑颜|后入|骑乘|传教士|种付|扶他|自慰|舔穴|颜射|中出|母乳|潮吹|爱液|勃起|避孕套|3P|群交)/.test(z)) {
+  if (/\b(?:sex|penis|pussy|vagina|anal|fellatio|paizuri|handjob|footjob|boobjob|cum|semen|ejaculation|orgasm|ahegao|doggystyle|cowgirl position|missionary|mating press|futanari|masturbation|fingering|cunnilingus|deepthroat|bukkake|creampie|impregnation|lactation|breast milk|pussy juice|squirting|straddling|grinding|tribadism|69|threesome|gangbang|reverse cowgirl|standing sex|spooning|erection|testicles|condom)\b/i.test(e)
+    || /(?:性交|阴茎|小穴|阴道|肛交|口交|乳交|手交|足交|精液|射精|高潮|阿黑颜|后入|骑乘位|传教士|种付|扶他|自慰|舔穴|颜射|中出|母乳|潮吹|爱液|勃起|避孕套|3P|群交)/.test(z)) {
     return [15, 2];
   }
-  if (/(?:nipple|areola|nude|naked|topless|bottomless|undressing|clothes lift|skirt lift|pantyshot|panties aside|spread legs|spread pussy|groping|breast grab|ass grab|pubic hair|cameltoe|upskirt|wardrobe malfunction|nipple slip|clothes pull|bikini pull|erotic|lewd|flashing|exposure|seductive)/i.test(e)
+  if (/\b(?:nipples?|areolae?|nude|naked|topless|bottomless|undressing|clothes lift|skirt lift|pantyshot|panties aside|spread legs|spread pussy|groping|breast grab|ass grab|pubic hair|cameltoe|upskirt|wardrobe malfunction|nipple slip|clothes pull|bikini pull|erotic|lewd|flashing|exposure|seductive)\b/i.test(e)
     || /(?:乳头|乳晕|裸体|全裸|半裸|脱衣|掀裙|走光|掰开|揉胸|抓胸|摸臀|阴毛|露点|拉扯衣物|挑逗|色情|淫乱|暴露)/.test(z)) {
     return [15, 1];
   }
-  if (/(?:kiss|kissing|french kiss|hug|hugging|embracing|cuddling|holding hands|interlocked fingers|princess carry|piggyback|lap pillow|headpat|kabedon|forehead kiss|cheek kiss|licking|biting|stroking|nuzzling|leaning on)/i.test(e)
-    || /(?:亲吻|接吻|法式热吻|拥抱|抱住|相拥|牵手|十指相扣|公主抱|背着|膝枕|摸头|壁咚|舔|轻咬|贴贴|依偎)/.test(z)) {
+  if (/\b(?:kiss|kissing|french kiss|hug|hugging|embracing|cuddling|holding hands|interlocked fingers|princess carry|piggyback|lap pillow|headpat|kabedon|forehead kiss|cheek kiss|licking|biting|stroking|nuzzling|leaning on)\b/i.test(e)
+    || /(?:亲吻|接吻|法式热吻|拥抱|抱住|相拥|牵手|十指相扣|公主抱|背着|膝枕|摸头|壁咚|轻咬|贴贴|依偎)/.test(z)) {
     return [15, 0];
   }
 
@@ -176,21 +182,22 @@ function classifyTag(en, zh) {
     return [2, 0];
   }
 
-  // 0: 人物特征
-  if (/(?:elf ears|pointy ears|cat ears|fox ears|rabbit ears|bunny ears|dog ears|wolf ears|animal ears|horse ears|horns|demon horns|wings|angel wings|demon wings|bat wings|fairy wings|tail|cat tail|fox tail|demon tail|dragon tail|halo|fang|fangs|sharp teeth|mermaid|succubus|angel|demon|vampire|elf|android|cyborg|robot|slime|ghost|furry|kemonomimi|monster girl)/i.test(e)
-    || /(?:精灵耳|尖耳|猫耳|狐耳|兔耳|犬耳|狼耳|兽耳|角|恶魔角|翅膀|天使翼|恶魔翼|尾巴|光环|虎牙|尖牙|人鱼|魅魔|天使|恶魔|吸血鬼|精灵|机械娘|人外|兽娘)/.test(z)) {
+  // 0: 人物特征（严格整词边界 + 精准身体/种族/人设词，杜绝 standing/backpack/selfie/queen(chess)/ladybug 等误归）
+  if (/\b(?:elf ears|pointy ears|cat ears|fox ears|rabbit ears|bunny ears|dog ears|wolf ears|animal ears|horse ears|cow ears|bear ears|mouse ears|horns|demon horns|dragon horns|oni horns|wings|angel wings|demon wings|bat wings|fairy wings|feathered wings|dragon wings|butterfly wings|cat tail|fox tail|dog tail|wolf tail|demon tail|dragon tail|rabbit tail|bunny tail|horse tail|cow tail|animal tail|halo|fang|fangs|sharp teeth|mermaid|succubus|angel|demon|demon girl|vampire|elf|dark elf|high elf|android|cyborg|robot|slime girl|ghost|furry|kemonomimi|monster girl|cat girl|fox girl|bunny girl|wolf girl|dragon girl|oni|kitsune|nekomimi|centaur|harpy|lamia|arachne)\b/i.test(e)
+    || /(?:精灵耳|尖耳|猫耳|狐耳|兔耳|犬耳|狼耳|兽耳|恶魔角|龙角|羊角|鹿角|鬼角|牛角|天使翼|恶魔翼|蝙蝠翼|精灵翼|翅膀|猫尾|狐尾|龙尾|恶魔尾|尾巴|头顶光环|天使光环|虎牙|尖牙|人鱼|魅魔|吸血鬼|精灵族|机械娘|人外|兽娘|魔物娘)/.test(z)) {
     return [0, 2];
   }
-  if (/(?:pale skin|white skin|fair skin|dark skin|dark-skinned|tan|tanned|tanlines|olive skin|colored skin|glossy skin|freckles|beauty mark|mole|scar|tattoo|blush stickers|bodypaint)/i.test(e)
-    || /(?:白皙皮肤|小麦色|黝黑皮肤|晒痕|肤色|雀斑|泪痣|美人痣|伤疤|纹身|油亮皮肤)/.test(z)) {
+  if (/\b(?:pale skin|white skin|fair skin|dark skin|dark-skinned|tanned|tanlines|olive skin|colored skin|blue skin|grey skin|red skin|green skin|purple skin|glossy skin|oiled|freckles|beauty mark|mole|mole under eye|mole under mouth|scar|facial scar|tattoo|bodypaint|blush stickers|sunburn)\b/i.test(e)
+    || /(?:白皙皮肤|小麦色|黝黑皮肤|晒黑|晒痕|肤色|雀斑|泪痣|美人痣|伤疤|疤痕|纹身|油亮皮肤|彩绘皮肤)/.test(z)) {
     return [0, 1];
   }
-  if (/(?:breasts|flat chest|cleavage|petite|slender|slim|curvy|plump|chubby|voluptuous|muscular|toned|abs|wide hips|thick thighs|long legs|narrow waist|navel|midriff|collarbone|shoulder blades|armpits|back|thigh gap|tall|short)/i.test(e)
-    || /(?:巨乳|贫乳|平胸|中等胸|乳沟|娇小|纤细|苗条|丰满|微胖|肌肉|腹肌|宽胯|丰腴大腿|大长腿|细腰|肚脐|锁骨|肩胛骨|腋下|绝对领域)/.test(z)) {
+  if (/\b(?:breasts|small breasts|medium breasts|large breasts|huge breasts|gigantic breasts|flat chest|cleavage|petite|slender|slim|curvy|plump|chubby|voluptuous|muscular|muscular female|muscular male|toned|abs|wide hips|thick thighs|long legs|narrow waist|navel|midriff|collarbone|shoulder blades|armpits|bare back|thigh gap|tall female|tall male|short stature|hourglass figure|pregnant)\b/i.test(e)
+    || /(?:巨乳|大胸|爆乳|贫乳|平胸|中等胸|乳沟|娇小|纤细|苗条|丰满|微胖|肌肉|腹肌|宽胯|丰腴大腿|大长腿|细腰|肚脐|锁骨|肩胛骨|腋下|美背|绝对领域|沙漏身材)/.test(z)) {
     return [0, 0];
   }
-  if (/(?:gyaru|ojou-sama|onee-san|imouto|kuudere|tomboy|mature female|young|bishounen|bishoujo|idol|princess|queen|goddess|lady|maiden|bride|widow|mother|milf)/i.test(e)
-    || /(?:辣妹|大小姐|御姐|妹妹|三无|假小子|熟女|少女|美少女|偶像|公主|女王|女神|新娘|气质)/.test(z)) {
+  if (!/\b(?:chess|bee|ant|card|playing card|bug|bird|beetle|flower|motherboard|uniform|clothes|dress|outfit|costume|peak|pose|hand|sign)\b/i.test(e)
+    && (/\b(?:gyaru|kogal|ojou-sama|onee-san|imouto|kuudere|tomboy|mature female|mature male|bishounen|bishoujo|idol|milf|ojisan|old man|old woman|elderly|toddler|teenager|young man|young woman|young girl|young boy|princess|maiden|bride|widow|aristocrat|noblewoman|regal|elegant|ganguro|gyaruo|onee gyaru)\b/i.test(e)
+      || /(?:辣妹|大小姐|御姐|三无|假小子|熟女|美少女|美少年|人妻|老爷爷|老奶奶|优雅气质|高贵气质|书卷气|气质)/.test(z))) {
     return [0, 3];
   }
 
@@ -359,14 +366,19 @@ function classifyTag(en, zh) {
   return null;
 }
 
-// 加载由 import_codex_packs.mjs 产出的法典权威词表（m > d），确保最高中文释义优先级
+// 加载由 import_codex_packs.mjs 产出的法典权威词表（m > d），支持 .json 与 .json.gz（CI 友好）
 function loadCodexPriorityMaps() {
-  const cachePath = path.join(CACHE_DIR, 'codex_dm_priority_v1.json');
+  const gzPath = path.join(CACHE_DIR, 'codex_dm_priority_v1.json.gz');
+  const rawPath = path.join(CACHE_DIR, 'codex_dm_priority_v1.json');
   const mMap = new Map();
   const dMap = new Map();
-  if (fs.existsSync(cachePath)) {
+  const target = fs.existsSync(gzPath) ? gzPath : (fs.existsSync(rawPath) ? rawPath : '');
+  if (target) {
     try {
-      const parsed = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+      const text = target.endsWith('.gz')
+        ? zlib.gunzipSync(fs.readFileSync(target)).toString('utf8')
+        : fs.readFileSync(target, 'utf8');
+      const parsed = JSON.parse(text);
       for (const [k, v] of Object.entries(parsed.m || {})) {
         const nk = normTag(k);
         if (nk && typeof v === 'string' && v.trim()) mMap.set(nk, v.trim());
@@ -375,9 +387,9 @@ function loadCodexPriorityMaps() {
         const nk = normTag(k);
         if (nk && typeof v === 'string' && v.trim()) dMap.set(nk, v.trim());
       }
-      console.log(`Loaded codex priority maps: m=${mMap.size}, d=${dMap.size}`);
+      console.log(`Loaded codex priority maps (${path.basename(target)}): m=${mMap.size}, d=${dMap.size}`);
     } catch (err) {
-      console.warn('[warn] Failed to read codex_dm_priority_v1.json:', err.message);
+      console.warn('[warn] Failed to read codex priority map:', err.message);
     }
   }
   return { mMap, dMap };
@@ -423,8 +435,8 @@ for (const r of rows) {
   catCounts[catIdx]++;
   subCounts[catIdx][subIdx]++;
   if (codexZh) curatedCodexOverrideCount++;
-  // 向后兼容：[en, zh, catIdx, postCount, subIdx]（前 4 列与旧版完全一致，第 5 列为二级子分类索引）
-  curated.push([en, zh, catIdx, pc, subIdx]);
+  // 向后兼容：[en, zh, catIdx, postCount, subIdx, srcCode]（'c'=法典精译 / 'd'=D站词典）
+  curated.push([en, zh, catIdx, pc, subIdx, codexZh ? 'c' : 'd']);
 }
 
 // 确保严格按 postCount DESC 排序（每个大类/子类内部自然保持热度降序）

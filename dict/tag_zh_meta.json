@@ -40,35 +40,35 @@
   "curatedTagBank": {
     "schema": 2,
     "file": "dict/danbooru_tags_curated.json.gz",
-    "count": 10924,
-    "codexPriorityCount": 7821,
-    "gzipBytes": 199815,
+    "count": 10378,
+    "codexPriorityCount": 7556,
+    "gzipBytes": 194065,
     "categories": [
       {
         "label": "人物特征",
-        "count": 1436,
+        "count": 698,
         "subCategories": [
           {
             "label": "体型身材",
-            "count": 371
+            "count": 146
           },
           {
             "label": "肤色肤质",
-            "count": 283
+            "count": 142
           },
           {
             "label": "人外与种族",
-            "count": 665
+            "count": 376
           },
           {
             "label": "年龄与气质",
-            "count": 117
+            "count": 34
           }
         ]
       },
       {
         "label": "发型发色",
-        "count": 261,
+        "count": 262,
         "subCategories": [
           {
             "label": "发色挑染",
@@ -84,17 +84,17 @@
           },
           {
             "label": "刘海与细节",
-            "count": 80
+            "count": 81
           }
         ]
       },
       {
         "label": "瞳色表情",
-        "count": 324,
+        "count": 325,
         "subCategories": [
           {
             "label": "瞳色瞳孔",
-            "count": 179
+            "count": 180
           },
           {
             "label": "笑颜与喜悦",
@@ -112,37 +112,37 @@
       },
       {
         "label": "姿势动作",
-        "count": 363,
+        "count": 401,
         "subCategories": [
           {
             "label": "站坐卧跪",
-            "count": 65
+            "count": 86
           },
           {
             "label": "动态与运动",
-            "count": 127
+            "count": 138
           },
           {
             "label": "日常行为",
-            "count": 115
+            "count": 111
           },
           {
             "label": "体态与视线",
-            "count": 56
+            "count": 66
           }
         ]
       },
       {
         "label": "手脚细节",
-        "count": 980,
+        "count": 1012,
         "subCategories": [
           {
             "label": "手势与手指",
-            "count": 843
+            "count": 872
           },
           {
             "label": "手臂动作",
-            "count": 14
+            "count": 17
           },
           {
             "label": "腿部姿态",
@@ -156,11 +156,11 @@
       },
       {
         "label": "上装外套",
-        "count": 628,
+        "count": 679,
         "subCategories": [
           {
             "label": "衬衫与T恤",
-            "count": 268
+            "count": 303
           },
           {
             "label": "毛衣与卫衣",
@@ -168,17 +168,17 @@
           },
           {
             "label": "外套与大衣",
-            "count": 201
+            "count": 210
           },
           {
             "label": "礼服与连衣裙",
-            "count": 128
+            "count": 135
           }
         ]
       },
       {
         "label": "下装裙裤",
-        "count": 170,
+        "count": 229,
         "subCategories": [
           {
             "label": "短裙与百褶裙",
@@ -190,55 +190,55 @@
           },
           {
             "label": "短裤与热裤",
-            "count": 14
+            "count": 71
           },
           {
             "label": "长裤与牛仔裤",
-            "count": 73
+            "count": 75
           }
         ]
       },
       {
         "label": "袜鞋内衣",
-        "count": 887,
+        "count": 912,
         "subCategories": [
           {
             "label": "丝袜与腿饰",
-            "count": 174
+            "count": 176
           },
           {
             "label": "鞋靴与赤脚",
-            "count": 146
+            "count": 147
           },
           {
             "label": "内衣与情趣",
-            "count": 385
+            "count": 399
           },
           {
             "label": "泳装与贴身衣",
-            "count": 182
+            "count": 190
           }
         ]
       },
       {
         "label": "制服主题",
-        "count": 948,
+        "count": 987,
         "subCategories": [
           {
             "label": "校园与水手服",
-            "count": 237
+            "count": 247
           },
           {
             "label": "女仆与职业装",
-            "count": 297
+            "count": 310
           },
           {
             "label": "和风与古风",
-            "count": 161
+            "count": 167
           },
           {
             "label": "奇幻与战斗装",
-            "count": 253
+            "count": 263
           }
         ]
       },
@@ -248,63 +248,63 @@
         "subCategories": [
           {
             "label": "头饰与发饰",
-            "count": 505
+            "count": 486
           },
           {
             "label": "颈耳手饰",
-            "count": 351
+            "count": 385
           },
           {
             "label": "武器与装备",
-            "count": 240
+            "count": 209
           },
           {
             "label": "生活与食物道具",
-            "count": 704
+            "count": 720
           }
         ]
       },
       {
         "label": "场景室内",
-        "count": 298,
+        "count": 299,
         "subCategories": [
           {
             "label": "居室与家居",
-            "count": 149
+            "count": 147
           },
           {
             "label": "校园与办公",
-            "count": 33
+            "count": 35
           },
           {
             "label": "商业与餐饮",
-            "count": 78
+            "count": 77
           },
           {
             "label": "奇幻与特殊室内",
-            "count": 38
+            "count": 40
           }
         ]
       },
       {
         "label": "场景室外",
-        "count": 375,
+        "count": 396,
         "subCategories": [
           {
             "label": "自然与花景",
-            "count": 87
+            "count": 96
           },
           {
             "label": "海滨与水域",
-            "count": 135
+            "count": 138
           },
           {
             "label": "都市与街景",
-            "count": 73
+            "count": 79
           },
           {
             "label": "古建与异界",
-            "count": 80
+            "count": 83
           }
         ]
       },
@@ -332,11 +332,11 @@
       },
       {
         "label": "光影氛围",
-        "count": 198,
+        "count": 197,
         "subCategories": [
           {
             "label": "自然光与时段",
-            "count": 81
+            "count": 80
           },
           {
             "label": "人造光与逆光",
@@ -354,11 +354,11 @@
       },
       {
         "label": "魔法特效",
-        "count": 821,
+        "count": 822,
         "subCategories": [
           {
             "label": "元素与能量",
-            "count": 343
+            "count": 345
           },
           {
             "label": "花瓣与粒子",
@@ -366,33 +366,33 @@
           },
           {
             "label": "流体与汗湿",
-            "count": 211
+            "count": 212
           },
           {
             "label": "速度线与符号",
-            "count": 142
+            "count": 140
           }
         ]
       },
       {
         "label": "互动与色色",
-        "count": 1141,
+        "count": 1065,
         "subCategories": [
           {
             "label": "亲密与贴贴",
-            "count": 137
+            "count": 123
           },
           {
             "label": "挑逗与走光",
-            "count": 199
+            "count": 200
           },
           {
             "label": "体位与性行为",
-            "count": 499
+            "count": 459
           },
           {
             "label": "束缚与特殊玩法",
-            "count": 306
+            "count": 283
           }
         ]
       }
